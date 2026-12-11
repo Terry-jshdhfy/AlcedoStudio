@@ -1,0 +1,127 @@
+name: Windows LowVRAM installer
+on:
+  push:
+    branches: [low-vram-v0.3.8]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: low-vram-windows-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  windows-x64:
+    runs-on: windows-2022
+    timeout-minutes: 360
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+      - name: Prepare upstream third party source trees
+        shell: bash
+        run: bash scripts/ci_prepare_third_party.sh
+      - name: Install Qt 6.9.3 MSVC x64
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.9.3'
+          arch: win64_msvc2022_64
+          modules: qtshadertools
+          cache: true
+      - name: Set up MSVC tools and NSIS
+        run: |
+          $ErrorActionPreference = 'Stop'
+          choco install nsis -y --no-progress
+          if ($LASTEXITCODE -ne 0) { throw 'NSIS install failed' }
+          $nsis = Join-Path ${env:ProgramFiles(x86)} 'NSIS'
+          if (-not (Test-Path "$nsis/makensis.exe")) { throw 'Missing makensis.exe' }
+          $nsis | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          rustup toolchain install 1.91.0 --profile minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Rust install failed' }
+          rustup override set 1.91.0
+          if ($LASTEXITCODE -ne 0) { throw 'Rust selection failed' }
+          "ALCEDO_QT_PREFIX=$env:QT_ROOT_DIR" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Install pinned vcpkg dependencies
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vcpkg = Join-Path $env:RUNNER_TEMP 'alcedo-vcpkg'
+          git init $vcpkg
+          if ($LASTEXITCODE -ne 0) { throw 'vcpkg git init failed' }
+          git -C $vcpkg fetch --depth=1 https://github.com/microsoft/vcpkg.git ef452ad5f59c10e9b3873bc2dd9654c3dccad365
+          if ($LASTEXITCODE -ne 0) { throw 'vcpkg fetch failed' }
+          git -C $vcpkg checkout --detach FETCH_HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'vcpkg checkout failed' }
+          & "$vcpkg/bootstrap-vcpkg.bat" -disableMetrics
+          if ($LASTEXITCODE -ne 0) { throw 'vcpkg bootstrap failed' }
+          $env:VCPKG_MAX_CONCURRENCY = '4'
+          $ports = @('volk','vulkan-memory-allocator','shader-slang','spirv-tools[tools]',
+            'xxhash','opencv4[core,jpeg,png,tiff,webp]','eigen3','highway[contrib]',
+            'libarchive[lzma]','lcms','zlib','libjpeg-turbo','opencolorio',
+            'openimageio[opencolorio,webp]','glib','grpc[codegen]','protobuf')
+          & "$vcpkg/vcpkg.exe" install @ports --triplet x64-windows
+          if ($LASTEXITCODE -ne 0) { throw 'vcpkg install failed' }
+          "VCPKG_ROOT=$vcpkg" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Download and verify official DuckDB and film assets
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function Get-VerifiedFile($url, $path, $sha) {
+            Invoke-WebRequest -Uri $url -OutFile $path
+            if ((Get-FileHash $path -Algorithm SHA256).Hash.ToLowerInvariant() -ne $sha) {
+              throw "SHA-256 mismatch: $path"
+            }
+          }
+          $duck = Join-Path $env:GITHUB_WORKSPACE 'alcedo_studio/third_party/libduckdb-windows'
+          New-Item -ItemType Directory -Force $duck | Out-Null
+          $libzip = Join-Path $env:RUNNER_TEMP 'duckdb-lib.zip'
+          $clizip = Join-Path $env:RUNNER_TEMP 'duckdb-cli.zip'
+          $url = 'https://github.com/duckdb/duckdb/releases/download/v1.5.6'
+          Get-VerifiedFile "$url/libduckdb-windows-amd64.zip" $libzip '44cf59583f9951d2cb09b1bf115a63ecb2d8901e363903029d86c7d8683fe96a'
+          Get-VerifiedFile "$url/duckdb_cli-windows-amd64.zip" $clizip '798eae475d07c645ff3b914f7b0e676d06502b5412dd7552638fafed81f9e916'
+          Expand-Archive $libzip -DestinationPath $duck -Force
+          Expand-Archive $clizip -DestinationPath $duck -Force
+          $extRoot = Join-Path $duck 'extension-download'
+          New-Item -ItemType Directory -Force $extRoot | Out-Null
+          $sqlPath = $extRoot.Replace("'", "''").Replace('\','/')
+          & "$duck/duckdb.exe" -c "SET extension_directory='$sqlPath'; INSTALL vss; INSTALL fts;"
+          if ($LASTEXITCODE -ne 0) { throw 'DuckDB extension install failed' }
+          New-Item -ItemType Directory -Force "$duck/extensions" | Out-Null
+          foreach ($name in @('vss','fts')) {
+            $extension = Get-ChildItem $extRoot -Filter "$name.duckdb_extension" -Recurse -File | Select-Object -First 1
+            if (-not $extension) { throw "Missing DuckDB extension $name" }
+            Copy-Item $extension.FullName "$duck/extensions/$name.duckdb_extension" -Force
+          }
+          $duck | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          $film = Join-Path $env:RUNNER_TEMP 'film_print'
+          New-Item -ItemType Directory -Force $film | Out-Null
+          $filmUrl = 'https://github.com/zidage/alcedo-film-lab/releases/download/product-resources-s11-d98712f'
+          $hashes = @{
+            'manifest.json' = 'c6f7f5de64e23f2176ae6640a3f9aed898653d2f432c907420766543e7f8612d'
+            'film_stock_bundle.bin' = '1edff3a9fdc4603adbaf4eea2361b5e1900396fb843e1bdb781e1337b7257a81'
+            'film_print_setup.bin' = '3cb09cc05843e808bba6b9288343425558297cc37a66d097e3cdacc92e0e6bc8'
+            'film_reflectance_table.bin' = 'f364a60c8581f14abc72259dfa24109a1ae40d94ed2bc805979660dfb1533071'
+          }
+          foreach ($name in $hashes.Keys) { Get-VerifiedFile "$filmUrl/$name" (Join-Path $film $name) $hashes[$name] }
+          "ALCEDO_FILM_PRINT_RESOURCE_DIR=$film" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Compile and create NSIS installer
+        run: |
+          & ./scripts/package_low_vram_windows.ps1 -Jobs 4
+      - name: Upload verified Windows installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: AlcedoStudio-0.3.8-LowVRAM-Alpha1-Windows-x64
+          path: |
+            build/low-vram-package/*.exe
+            build/low-vram-package/*.exe.sha256
+            build/low-vram-package/*.exe.commit
+          if-no-files-found: error
+          retention-days: 30
+      - name: Upload build diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Windows-build-diagnostics
+          path: |
+            build/low-vram-release/CMakeCache.txt
+            build/low-vram-release/CMakeFiles/CMakeConfigureLog.yaml
+          if-no-files-found: ignore
