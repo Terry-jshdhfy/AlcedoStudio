@@ -51,6 +51,7 @@ Invoke-Checked $wrapper @('--preset','win_release','-B',$buildDir,
     '-DALCEDO_UPDATE_ALLOW_INSTALL=OFF','-DALCEDO_UPDATE_CHANNEL=beta',
     '-DPUERHLAB_USE_SYSTEM_GRPC_PROTOBUF=ON',
     '-DALCEDO_BUILD_SEMANTIC_SIDECAR=ON',
+    "-DALCEDO_SLANGC_EXECUTABLE=$env:ALCEDO_SLANGC_EXECUTABLE",
     '-DALCEDO_BUILD_TESTS=OFF')
 Invoke-Checked $wrapper @('--build',$buildDir,'--parallel',"$Jobs")
 if (Test-Path $installDir) { Remove-Item $installDir -Recurse -Force }
