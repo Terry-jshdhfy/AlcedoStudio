@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <optional>
@@ -133,6 +134,40 @@ auto Renderer<Backend>::RenderImageWithMemoryRetry(const PipelineGraphSnapshot& 
                                                    const PipelineApplyRequest&         request)
     -> RenderedPipelineImage {
   if constexpr (requires { requires Backend::kEnforcesDeviceMemoryLimit; }) {
+    if constexpr (requires(Backend& backend) { backend.LowVramMode(); }) {
+      if (request.role == ExecutorRole::Interactive && request.sink != nullptr &&
+          request.geometry.resolution.quality == RenderQuality::Preview) {
+        EnsureDevice();
+        if (device_->Workspace().Device().LowVramMode()) {
+          auto preview = request;
+          const auto clamp_edge = [&preview](std::uint32_t cap) {
+            auto& edge = preview.geometry.resolution.max_edge;
+            edge = edge == 0 ? cap : std::min(edge, cap);
+          };
+          clamp_edge(2048);
+          try {
+            return RenderImageOnce(snapshot, input, preview);
+          } catch (const std::exception& error) {
+            // The native lease API loses the allocation error on an empty mapping.
+            // Retry this exact symptom only in low-VRAM mode; other errors propagate.
+            const bool missing_target = std::string_view(error.what()).find(
+                "sink did not provide a Vulkan RGBA32F frame image") != std::string_view::npos;
+            if (!missing_target &&
+                ErrorRecordFromException(error).category != ErrorCategory::OutOfDeviceMemory) {
+              throw;
+            }
+            ALCEDO_LOG_WARN(Render) << "low_vram.preview_retry: " << error.what();
+            ReleaseDeviceResources();
+            clamp_edge(1024);
+            // A half-size RAW decode is preview-only; the full export is unchanged.
+            if (preview.decode_res == DecodeRes::FULL) {
+              preview.decode_res = DecodeRes::HALF;
+            }
+            return RenderImageOnce(snapshot, input, preview);
+          }
+        }
+      }
+    }
     // Out of device memory (#1301): the render gives back the GPU caches of this renderer (the
     // published results, the transients, the kept memory, and the AI Denoise session) and runs one
     // more time. The prepared sources and plans are host memory and stay.

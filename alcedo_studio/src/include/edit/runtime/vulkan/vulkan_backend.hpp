@@ -498,6 +498,8 @@ class VulkanBackend {
    * memory kept in the use before the last one that no creation took since is released, so a
    * queue holds about the memory of one render.
    */
+  /// Conservative allocation policy for small Windows discrete GPUs.
+  [[nodiscard]] auto LowVramMode() const -> bool;
   void               SetKeepFreedMemory(bool keep);
   [[nodiscard]] auto KeepsFreedMemory() const -> bool { return keep_freed_memory_; }
   /// Releases the kept memory, and calls the release of @ref KeepMemoryOutsideTheDevice; the
