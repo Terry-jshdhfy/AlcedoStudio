@@ -71,10 +71,16 @@ jobs:
           Get-CimInstance Win32_OperatingSystem | Select-Object TotalVisibleMemorySize,FreePhysicalMemory
           $ports = @('volk','vulkan-memory-allocator','spirv-tools[tools]',
             'xxhash','opencv4[core,jpeg,png,tiff,webp]','eigen3','highway[contrib]',
-            'libarchive[lzma]','lcms','zlib','libjpeg-turbo','opencolorio',
+            'libarchive[lzma]','lcms','zlib','libjpeg-turbo[turbojpeg]','opencolorio',
             'openimageio[opencolorio,webp]','glib','grpc[codegen]','protobuf')
           & "$vcpkg/vcpkg.exe" install @ports --triplet x64-windows --clean-after-build
           if ($LASTEXITCODE -ne 0) { throw 'vcpkg install failed' }
+          $installed = Join-Path $vcpkg 'installed/x64-windows'
+          if (-not (Test-Path (Join-Path $installed 'include/turbojpeg.h') -PathType Leaf)) {
+            throw 'TurboJPEG API header is missing after dependency installation'
+          }
+          $targets = Get-ChildItem (Join-Path $installed 'share/libjpeg-turbo') -Filter '*.cmake' -File | Select-String 'libjpeg-turbo::turbojpeg' -SimpleMatch
+          if (-not $targets) { throw 'TurboJPEG CMake target is missing' }
           "VCPKG_ROOT=$vcpkg" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Save completed vcpkg binary cache
         if: always()
@@ -161,3 +167,36 @@ jobs:
             build/low-vram-release/CMakeCache.txt
             build/low-vram-release/CMakeFiles/CMakeConfigureLog.yaml
           if-no-files-found: ignore
+  publish-prerelease:
+    needs: windows-x64
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: AlcedoStudio-0.3.8-LowVRAM-Alpha1-Windows-x64
+          path: dist
+      - name: Verify package checksum and source identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd dist
+          exe=AlcedoStudio-0.3.8-LowVRAM-Alpha1-Windows-x64.exe
+          test -s "$exe"
+          tr -d '\r' < "$exe.sha256" | sha256sum -c -
+          test "$(tr -d '\r\n' < "$exe.commit")" = "$GITHUB_SHA"
+      - name: Publish unsigned experimental Windows installer
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="low-vram-v0.3.8-alpha1-build-${GITHUB_RUN_NUMBER}"
+          title="AlcedoStudio 0.3.8 LowVRAM Alpha 1 (Windows build ${GITHUB_RUN_NUMBER})"
+          notes="Unofficial experimental Windows x64 installer. Built from ${GITHUB_SHA}. Packaging checks passed; physical Quadro P520 editing/export tests are pending. Unsigned installer. Back up your .alcd projects before installing. Upstream automatic installation of updates is disabled."
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$tag" dist/*.exe dist/*.exe.sha256 dist/*.exe.commit --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$tag" dist/*.exe dist/*.exe.sha256 dist/*.exe.commit --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$title" --notes "$notes" --prerelease --latest=false
+          fi
