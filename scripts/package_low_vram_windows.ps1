@@ -5,9 +5,13 @@ param(
     [string]$VcpkgRoot = $env:VCPKG_ROOT,
     [string]$FilmPrintResourceDir = $env:ALCEDO_FILM_PRINT_RESOURCE_DIR,
     [int]$Jobs = 4,
-    [string]$OutputDir = "build/low-vram-package"
+    [string]$OutputDir = "build/low-vram-package",
+    [switch]$BuildOnly,
+    [switch]$PackageOnly,
+    [switch]$StaticPackageOnly
 )
 $ErrorActionPreference = 'Stop'
+if ($BuildOnly -and $PackageOnly) { throw 'BuildOnly and PackageOnly are mutually exclusive.' }
 $root = (Resolve-Path "$PSScriptRoot/..").Path
 Set-Location -LiteralPath $root
 function Invoke-Checked {
@@ -41,6 +45,7 @@ $protoc = Get-ChildItem $tools -Filter protoc.exe -Recurse -File | Select-Object
 if (-not $protoc) { throw "protoc.exe not found in vcpkg tools." }
 $env:PROTOC = $protoc.FullName
 $env:Path = "$QtPrefix/bin;$duck;$env:Path"
+if (-not $PackageOnly) {
 Invoke-Checked $wrapper @('--preset','win_release','-B',$buildDir,
     "-DCMAKE_TOOLCHAIN_FILE=$VcpkgRoot/scripts/buildsystems/vcpkg.cmake",
     "-DVCPKG_INSTALLED_DIR=$installed",'-DVCPKG_TARGET_TRIPLET=x64-windows',
@@ -78,23 +83,34 @@ foreach ($candidate in ($candidates | Select-Object -Unique)) {
 if (-not $selectedScanner) { throw 'No PE scanner could read the canonical DirectML import table.' }
 $env:ALCEDO_PE_OBJDUMP = $selectedScanner
 Write-Host "PE dependency scanner: $env:ALCEDO_PE_OBJDUMP"
+if ($env:GITHUB_ENV) {
+    "ALCEDO_PE_OBJDUMP=$env:ALCEDO_PE_OBJDUMP" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+}
 Write-Host "Canonical DirectML SHA256: $((Get-FileHash $canonicalDirectML -Algorithm SHA256).Hash)"
 # Do the sidecar build and DirectML identity check before the long C++ build.
 Invoke-Checked $wrapper @('--build',$buildDir,'--target','alcedo_prepare_directml_runtime','--parallel',"$Jobs")
 Invoke-Checked $wrapper @('--build',$buildDir,'--parallel',"$Jobs")
 if (Test-Path $installDir) { Remove-Item $installDir -Recurse -Force }
 Invoke-Checked $wrapper @('--install',$buildDir,'--component','Unspecified')
-# A hosted Windows runner may have the loader but no usable physical Vulkan GPU.
-# Verify runtime assets without pretending a hardware test passed; check assets explicitly.
-Invoke-Checked 'powershell.exe' @('-NoProfile','-ExecutionPolicy','Bypass','-File',
-    (Join-Path $root 'scripts/verify_windows_install_tree.ps1'),'-InstallDir',$installDir,
-    '-RequireFilmPrintResources','-SkipVulkanAssetCheck')
+}
+function Invoke-TreeVerification([string]$Directory) {
+    $verifyArgs = @('-NoProfile','-ExecutionPolicy','Bypass','-File',
+        (Join-Path $root 'scripts/verify_windows_install_tree.ps1'),'-InstallDir',$Directory,
+        '-RequireFilmPrintResources')
+    if ($StaticPackageOnly) { $verifyArgs += '-StaticPackageOnly' }
+    Invoke-Checked 'powershell.exe' $verifyArgs
+}
+Invoke-TreeVerification $installDir
 $bin = Join-Path $installDir 'bin'
 foreach ($file in @('alcedo_main.exe','alcedo-gpu-check.exe','VulkanContext.dll','vulkan/runtime-assets.sha256')) {
     if (-not (Test-Path (Join-Path $bin $file) -PathType Leaf)) { throw "Missing Vulkan payload: $file" }
 }
 if (-not (Get-ChildItem "$bin/vulkan" -Filter '*.spv' -File)) { throw 'Missing SPIR-V kernels.' }
 if (-not (Get-ChildItem "$bin/vulkan" -Filter '*.kernels' -File)) { throw 'Missing Vulkan kernel catalogs.' }
+if ($BuildOnly) {
+    Write-Host "Verified application tree: $installDir"
+    return
+}
 New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
 # Run CPack under the same MSVC environment as install and dependency scanning.
 Invoke-Checked $wrapper @('-E','env','cpack','--config',"$buildDir/CPackConfig.cmake",'-G','NSIS','-B',$OutputDir,
@@ -108,9 +124,7 @@ if (-not (Test-Path $exe -PathType Leaf)) { throw 'NSIS did not generate the exp
 $staged = @(Get-ChildItem "$OutputDir/_CPack_Packages" -Filter alcedo_main.exe -Recurse -File)
 if ($staged.Count -eq 0) { throw 'No application staging tree produced by NSIS.' }
 foreach ($app in $staged) {
-    Invoke-Checked 'powershell.exe' @('-NoProfile','-ExecutionPolicy','Bypass','-File',
-        (Join-Path $root 'scripts/verify_windows_install_tree.ps1'),'-InstallDir',$app.Directory.Parent.FullName,
-        '-RequireFilmPrintResources','-SkipVulkanAssetCheck')
+    Invoke-TreeVerification $app.Directory.Parent.FullName
     foreach ($file in @('alcedo-gpu-check.exe','VulkanContext.dll','vulkan/runtime-assets.sha256')) {
         if (-not (Test-Path (Join-Path $app.Directory.FullName $file))) { throw "Missing packaged Vulkan file: $file" }
     }

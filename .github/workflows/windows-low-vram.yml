@@ -145,9 +145,20 @@ jobs:
           }
           foreach ($name in $hashes.Keys) { Get-VerifiedFile "$filmUrl/$name" (Join-Path $film $name) $hashes[$name] }
           "ALCEDO_FILM_PRINT_RESOURCE_DIR=$film" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-      - name: Compile and create NSIS installer
+      - name: Compile and verify Windows application payload
         run: |
-          & ./scripts/package_low_vram_windows.ps1 -Jobs 2
+          & ./scripts/package_low_vram_windows.ps1 -Jobs 2 -BuildOnly -StaticPackageOnly
+      - name: Preserve verified application tree before NSIS packaging
+        uses: actions/upload-artifact@v4
+        with:
+          name: AlcedoStudio-0.3.8-LowVRAM-Alpha1-Windows-x64-portable
+          path: build/low-vram-install/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+      - name: Create and verify NSIS installer
+        run: |
+          & ./scripts/package_low_vram_windows.ps1 -PackageOnly -StaticPackageOnly
       - name: Upload verified Windows installer
         uses: actions/upload-artifact@v4
         with:
@@ -194,7 +205,7 @@ jobs:
           set -euo pipefail
           tag="low-vram-v0.3.8-alpha1-build-${GITHUB_RUN_NUMBER}"
           title="AlcedoStudio 0.3.8 LowVRAM Alpha 1 (Windows build ${GITHUB_RUN_NUMBER})"
-          notes="Unofficial experimental Windows x64 installer. Built from ${GITHUB_SHA}. Packaging checks passed; physical Quadro P520 editing/export tests are pending. Unsigned installer. Back up your .alcd projects before installing. Upstream automatic installation of updates is disabled."
+          notes="Unofficial experimental Windows x64 installer. Built from ${GITHUB_SHA}. Static package checks (including Vulkan asset SHA-256, QML import and CLI help) passed. GPU execution and headless Vulkan sessions were not tested on the hosted build runner; physical Quadro P520 editing/export tests are pending. Unsigned installer. Back up your .alcd projects before installing. Upstream automatic installation of updates is disabled."
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$tag" dist/*.exe dist/*.exe.sha256 dist/*.exe.commit --repo "$GITHUB_REPOSITORY" --clobber
           else
