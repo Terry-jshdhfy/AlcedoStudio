@@ -6,7 +6,10 @@
 param(
     [string]$InstallDir = "$PSScriptRoot\..\build\install",
     [switch]$SkipVulkanAssetCheck,
-    [switch]$RequireFilmPrintResources
+    [switch]$RequireFilmPrintResources,
+    # Explicit build-host mode: retain payload/hash/QML/CLI-help checks, but do not
+    # require a physical Vulkan device or a driver on the packaging machine.
+    [switch]$StaticPackageOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -144,7 +147,7 @@ if (Test-Path -LiteralPath $openClSourceDir) {
     throw "The OpenCL program sources are in the install tree: $openClSourceDir"
 }
 
-if (-not $SkipVulkanAssetCheck) {
+if (-not $SkipVulkanAssetCheck -or $StaticPackageOnly) {
     # The kernel folder next to the executable must have its asset list: without it the
     # application reads the kernel folder of the build computer, which a user PC does not have.
     Assert-File (Join-Path $binDir 'VulkanContext.dll')
@@ -158,7 +161,34 @@ if (-not $SkipVulkanAssetCheck) {
 
     # The Vulkan loader (vulkan-1.dll) comes with the GPU driver; the package does not ship it.
     $systemVulkanLoader = Join-Path $env:SystemRoot 'System32\vulkan-1.dll'
-    if (-not (Test-Path -LiteralPath $systemVulkanLoader -PathType Leaf)) {
+    if ($StaticPackageOnly) {
+        # Verify every packaged shader and catalog against the CMake install inventory.
+        $manifest = Join-Path $vulkanKernelDir 'runtime-assets.sha256'
+        $assetRoot = [IO.Path]::GetFullPath($vulkanKernelDir).TrimEnd('\','/') + [IO.Path]::DirectorySeparatorChar
+        $seen = @{}
+        foreach ($line in (Get-Content -LiteralPath $manifest)) {
+            if ($line -notmatch '^([a-fA-F0-9]{64})  (.+)$') { throw "Malformed GPU checksum inventory line: $line" }
+            $expectedHash = $Matches[1]
+            $relative = $Matches[2]
+            if ([IO.Path]::IsPathRooted($relative)) { throw "Absolute GPU asset path: $relative" }
+            $asset = [IO.Path]::GetFullPath((Join-Path $vulkanKernelDir $relative))
+            if (-not $asset.StartsWith($assetRoot,[StringComparison]::OrdinalIgnoreCase)) {
+                throw "GPU asset outside kernel directory: $relative"
+            }
+            if ($seen.ContainsKey($asset)) { throw "Duplicate GPU asset: $relative" }
+            Assert-File $asset
+            if ((Get-FileHash -LiteralPath $asset -Algorithm SHA256).Hash -ne $expectedHash) {
+                throw "GPU asset checksum mismatch: $relative"
+            }
+            $seen[$asset] = $true
+        }
+        if ($seen.Count -eq 0) { throw 'Empty GPU checksum inventory.' }
+        foreach ($kernel in (Get-ChildItem -LiteralPath $vulkanKernelDir -File -Recurse |
+                Where-Object { $_.Extension -in @('.spv','.kernels') })) {
+            if (-not $seen.ContainsKey($kernel.FullName)) { throw "Unlisted GPU asset: $($kernel.FullName)" }
+        }
+        Write-Host "[alcedo] Verified $($seen.Count) Vulkan asset checksums. GPU execution not tested on build host."
+    } elseif (-not (Test-Path -LiteralPath $systemVulkanLoader -PathType Leaf)) {
         Write-Host "[alcedo] Warning: vulkan-1.dll not found in System32. This computer cannot run the Vulkan check; a user PC without it cannot start Alcedo Studio." -ForegroundColor Yellow
     } else {
         $savedGpuPath = $env:Path
@@ -270,6 +300,7 @@ try {
     $env:Path = "$env:SystemRoot\System32;$env:SystemRoot"
     $cliHelp = & $cliExe help 2>&1 | Out-String
     $cliHelpExit = $LASTEXITCODE
+    if (-not $StaticPackageOnly) {
     $cliStart = & $cliExe @cliSessionArgs session start --headless `
         --create "$cliProjectDir,install_probe" --settings-dir $cliSettingsDir 2>&1 | Out-String
     $cliStartExit = $LASTEXITCODE
@@ -285,6 +316,7 @@ try {
         $cliStop = & $cliExe @cliSessionArgs session stop 2>&1 | Out-String
         $cliStopExit = $LASTEXITCODE
     }
+    }
 } finally {
     $env:Path = $savedPath
     $ErrorActionPreference = $savedErrorAction
@@ -292,6 +324,7 @@ try {
 if ($cliHelpExit -ne 0 -or $cliHelp -notmatch 'Usage: alcedo-cli') {
     throw "Installed alcedo-cli.exe help exited $cliHelpExit with a clean PATH: $cliHelp"
 }
+if (-not $StaticPackageOnly) {
 if ($cliStartExit -ne 0) {
     throw "Installed alcedo-cli.exe could not start a headless session (exit $cliStartExit): $cliStart"
 }
@@ -306,6 +339,14 @@ if ($RequireFilmPrintResources) {
     }
     Write-Host "[alcedo] Installed film resources loaded: $($filmList.total) catalog entries."
 }
+} else {
+    Write-Host '[alcedo] CLI help passed with clean PATH. GPU-dependent session start, stop and film.list not run on build host.'
+}
 Remove-Item -LiteralPath $cliProbeDir -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath $qmlStdoutPath,$qmlStderrPath -Force -ErrorAction SilentlyContinue
 
-Write-Host "[alcedo] Windows install tree verification passed: $binDir" -ForegroundColor Green
+if ($StaticPackageOnly) {
+    Write-Host "[alcedo] Static Windows install tree verification passed (GPU runtime NOT tested): $binDir" -ForegroundColor Green
+} else {
+    Write-Host "[alcedo] Windows install tree verification passed: $binDir" -ForegroundColor Green
+}

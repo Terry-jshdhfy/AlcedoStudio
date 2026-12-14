@@ -7,6 +7,8 @@
 #include <array>
 #include <atomic>
 #include <cstring>
+#include <cstdlib>
+#include <string_view>
 #include <future>
 #include <sstream>
 #include <stdexcept>
@@ -25,6 +27,31 @@ namespace alcedo {
 namespace {
 
 using vulkan::ThrowIfVulkanError;
+
+// VMA further intersects this mask with the actual buffer/image requirements.
+auto HostFallbackTypes(VmaAllocator allocator) -> std::uint32_t {
+  const VkPhysicalDeviceMemoryProperties* memory = nullptr;
+  vmaGetMemoryProperties(allocator, &memory);
+  std::uint32_t bits = 0;
+  for (std::uint32_t i = 0; i < memory->memoryTypeCount; ++i) {
+    const auto& type = memory->memoryTypes[i];
+    if ((type.propertyFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) != 0 &&
+        (memory->memoryHeaps[type.heapIndex].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) == 0) {
+      bits |= std::uint32_t{1} << i;
+    }
+  }
+  return bits;
+}
+
+auto HostFallbackInfo(std::uint32_t types, float priority) -> VmaAllocationCreateInfo {
+  VmaAllocationCreateInfo info{};
+  // Explicit flags + memoryTypeBits also work when this resource is never CPU-mapped.
+  info.usage = VMA_MEMORY_USAGE_UNKNOWN;
+  info.requiredFlags = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
+  info.memoryTypeBits = types;
+  info.priority = priority;
+  return info;
+}
 
 constexpr VkFormatFeatureFlags2 kRequiredImageFeatures = VK_FORMAT_FEATURE_2_STORAGE_IMAGE_BIT |
                                                          VK_FORMAT_FEATURE_2_TRANSFER_SRC_BIT |
@@ -240,6 +267,23 @@ VulkanBackend::VulkanBackend()
   const auto& capabilities = context_->Capabilities();
   max_buffer_bytes_ = static_cast<std::size_t>(capabilities.max_buffer_bytes) & ~std::size_t{255};
   max_image_dimension_ = capabilities.limits.maxImageDimension2D;
+  if (LowVramMode()) {
+    ALCEDO_LOG_INFO(Gpu) << "low_vram.enabled local_heap_bytes=" << heap_bytes_
+                         << " host_type_mask=" << HostFallbackTypes(allocator_);
+    std::array<VmaBudget, VK_MAX_MEMORY_HEAPS> budgets{};
+    vmaGetHeapBudgets(allocator_, budgets.data());
+    for (std::uint32_t i = 0; i < memory->memoryHeapCount; ++i) {
+      ALCEDO_LOG_INFO(Gpu) << "low_vram.heap index=" << i
+                           << " flags=" << memory->memoryHeaps[i].flags
+                           << " size=" << memory->memoryHeaps[i].size
+                           << " budget=" << budgets[i].budget << " usage=" << budgets[i].usage;
+    }
+    for (std::uint32_t i = 0; i < memory->memoryTypeCount; ++i) {
+      ALCEDO_LOG_INFO(Gpu) << "low_vram.type index=" << i
+                           << " heap=" << memory->memoryTypes[i].heapIndex
+                           << " flags=" << memory->memoryTypes[i].propertyFlags;
+    }
+  }
 }
 
 VulkanBackend::~VulkanBackend() {
@@ -265,6 +309,19 @@ VulkanBackend::~VulkanBackend() {
 
 auto VulkanBackend::MaxSlabBytes() const -> std::size_t {
   return max_slab_bytes_override_ != 0 ? max_slab_bytes_override_ : max_buffer_bytes_;
+}
+
+auto VulkanBackend::LowVramMode() const -> bool {
+#if defined(_WIN32)
+  if (const char* value = std::getenv("ALCEDO_LOW_VRAM")) {
+    if (std::string_view(value) == "1") return true;
+    if (std::string_view(value) == "0") return false;
+  }
+  return context_->Capabilities().device_type == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU &&
+         heap_bytes_ <= (std::size_t{2} << 30);
+#else
+  return false;
+#endif
 }
 
 auto VulkanBackend::MaxTransientBytes() const -> std::size_t {
@@ -317,8 +374,9 @@ void VulkanBackend::CheckMemoryLimit(const char* operation, std::size_t bytes) c
   const VmaBudget budget = ReadHeapBudget();
   const auto      limit =
       budget.budget > kBudgetReserveBytes ? budget.budget - kBudgetReserveBytes : VkDeviceSize{0};
-  if (bytes > limit) {
-    // No state of the heap can hold this allocation in device memory.
+  if (bytes > limit && !(LowVramMode() && HostFallbackTypes(allocator_) != 0)) {
+    // With a host fallback, the local heap alone is not a valid hard limit.
+    // VMA still checks each resource's actual memory requirements.
     std::ostringstream message;
     message << operation << " failed: VK_ERROR_OUT_OF_DEVICE_MEMORY (memory limit): " << bytes
             << " bytes are above the memory limit: the device-local heap has " << budget.usage
@@ -407,9 +465,23 @@ auto VulkanBackend::CreateBufferWithPriority(std::size_t bytes, float priority) 
     allocation_info.usage    = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
     allocation_info.priority = priority;
     VmaAllocationInfo result{};
-    if (const VkResult status = vmaCreateBuffer(allocator_, &buffer_info, &allocation_info, &buffer,
-                                                &allocation, &result);
-        status != VK_SUCCESS) {
+    VkResult status = vmaCreateBuffer(allocator_, &buffer_info, &allocation_info, &buffer, &allocation, &result);
+    if (status == VK_ERROR_OUT_OF_DEVICE_MEMORY && LowVramMode()) {
+      const auto types = HostFallbackTypes(allocator_);
+      if (types != 0) {
+        const auto fallback = HostFallbackInfo(types, priority);
+        const VkResult fallback_status =
+            vmaCreateBuffer(allocator_, &buffer_info, &fallback, &buffer, &allocation, &result);
+        ALCEDO_LOG_INFO(Gpu) << "low_vram.buffer_host_fallback bytes=" << bytes
+                             << " status=" << vulkan::VulkanResultName(fallback_status)
+                             << " memory_type=" << (fallback_status == VK_SUCCESS ? result.memoryType : ~std::uint32_t{0});
+        // If no compatible host type exists, keep the original OOM classification.
+        if (fallback_status == VK_SUCCESS) status = VK_SUCCESS;
+      } else {
+        ALCEDO_LOG_WARN(Gpu) << "low_vram.buffer_host_fallback unavailable: no host memory types";
+      }
+    }
+    if (status != VK_SUCCESS) {
       std::ostringstream message;
       message << kOperation << ": vmaCreateBuffer failed: " << vulkan::VulkanResultName(status)
               << " size=" << bytes;
@@ -503,9 +575,23 @@ auto VulkanBackend::CreateTexture2DWithPriority(std::uint32_t width, std::uint32
     allocation_info.usage    = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
     allocation_info.priority = priority;
     VmaAllocationInfo result{};
-    if (const VkResult status =
-            vmaCreateImage(allocator_, &image_info, &allocation_info, &image, &allocation, &result);
-        status != VK_SUCCESS) {
+    VkResult status = vmaCreateImage(allocator_, &image_info, &allocation_info, &image, &allocation, &result);
+    if (status == VK_ERROR_OUT_OF_DEVICE_MEMORY && LowVramMode()) {
+      const auto types = HostFallbackTypes(allocator_);
+      if (types != 0) {
+        const auto fallback = HostFallbackInfo(types, priority);
+        const VkResult fallback_status =
+            vmaCreateImage(allocator_, &image_info, &fallback, &image, &allocation, &result);
+        ALCEDO_LOG_INFO(Gpu) << "low_vram.image_host_fallback bytes=" << bytes
+                             << " status=" << vulkan::VulkanResultName(fallback_status)
+                             << " memory_type=" << (fallback_status == VK_SUCCESS ? result.memoryType : ~std::uint32_t{0});
+        // If no compatible host type exists, keep the original OOM classification.
+        if (fallback_status == VK_SUCCESS) status = VK_SUCCESS;
+      } else {
+        ALCEDO_LOG_WARN(Gpu) << "low_vram.image_host_fallback unavailable: no host memory types";
+      }
+    }
+    if (status != VK_SUCCESS) {
       std::ostringstream message;
       message << kOperation << ": vmaCreateImage failed: " << vulkan::VulkanResultName(status)
               << " size=" << width << "x" << height << " format=" << TextureFormatName(format);
@@ -703,6 +789,8 @@ void VulkanBackend::FreeAllocation(VmaAllocation allocation) noexcept {
 }
 
 void VulkanBackend::SetKeepFreedMemory(bool keep) {
+  // Avoid the mandatory DEVICE_LOCAL keepable path on small Windows GPUs.
+  keep = keep && !LowVramMode();
   keep_freed_memory_ = keep;
   if (!keep) {
     ReleaseKeptMemory();
