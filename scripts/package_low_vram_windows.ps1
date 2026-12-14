@@ -53,6 +53,34 @@ Invoke-Checked $wrapper @('--preset','win_release','-B',$buildDir,
     '-DALCEDO_BUILD_SEMANTIC_SIDECAR=ON',
     "-DALCEDO_SLANGC_EXECUTABLE=$env:ALCEDO_SLANGC_EXECUTABLE",
     '-DALCEDO_BUILD_TESTS=OFF')
+$canonicalDirectML = Join-Path $buildDir 'onnxruntime-directml-download/microsoft.ai.directml.1.15.4/bin/x64-win/DirectML.dll'
+if (-not (Test-Path $canonicalDirectML -PathType Leaf)) { throw 'Missing verified NuGet DirectML runtime.' }
+# Use CMake's alternative PE dependency scanner, but first verify it can actually
+# parse DirectML. Do not accept a tool that silently returns no import entries.
+$candidates = @()
+if ($env:ALCEDO_PE_OBJDUMP) { $candidates += $env:ALCEDO_PE_OBJDUMP }
+foreach ($name in @('llvm-objdump.exe','objdump.exe')) {
+    $cmd = Get-Command $name -ErrorAction SilentlyContinue
+    if ($cmd) { $candidates += $cmd.Source }
+}
+$candidates += @("$env:ProgramFiles/LLVM/bin/llvm-objdump.exe",
+    'C:/msys64/mingw64/bin/objdump.exe','C:/msys64/usr/bin/objdump.exe')
+$selectedScanner = $null
+foreach ($candidate in ($candidates | Select-Object -Unique)) {
+    if (-not (Test-Path $candidate -PathType Leaf)) { continue }
+    $peOutput = & $candidate -p $canonicalDirectML
+    if ($LASTEXITCODE -eq 0 -and ($peOutput | Select-String '^\s*DLL Name: .*\.dll\s*$')) {
+        $selectedScanner = $candidate
+        $peOutput | Select-String '^\s*DLL Name:' | ForEach-Object { Write-Host $_.Line }
+        break
+    }
+}
+if (-not $selectedScanner) { throw 'No PE scanner could read the canonical DirectML import table.' }
+$env:ALCEDO_PE_OBJDUMP = $selectedScanner
+Write-Host "PE dependency scanner: $env:ALCEDO_PE_OBJDUMP"
+Write-Host "Canonical DirectML SHA256: $((Get-FileHash $canonicalDirectML -Algorithm SHA256).Hash)"
+# Do the sidecar build and DirectML identity check before the long C++ build.
+Invoke-Checked $wrapper @('--build',$buildDir,'--target','alcedo_prepare_directml_runtime','--parallel',"$Jobs")
 Invoke-Checked $wrapper @('--build',$buildDir,'--parallel',"$Jobs")
 if (Test-Path $installDir) { Remove-Item $installDir -Recurse -Force }
 Invoke-Checked $wrapper @('--install',$buildDir,'--component','Unspecified')
@@ -68,7 +96,8 @@ foreach ($file in @('alcedo_main.exe','alcedo-gpu-check.exe','VulkanContext.dll'
 if (-not (Get-ChildItem "$bin/vulkan" -Filter '*.spv' -File)) { throw 'Missing SPIR-V kernels.' }
 if (-not (Get-ChildItem "$bin/vulkan" -Filter '*.kernels' -File)) { throw 'Missing Vulkan kernel catalogs.' }
 New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
-Invoke-Checked 'cpack' @('--config',"$buildDir/CPackConfig.cmake",'-G','NSIS','-B',$OutputDir,
+# Run CPack under the same MSVC environment as install and dependency scanning.
+Invoke-Checked $wrapper @('-E','env','cpack','--config',"$buildDir/CPackConfig.cmake",'-G','NSIS','-B',$OutputDir,
     '-D','CPACK_PACKAGE_FILE_NAME=AlcedoStudio-0.3.8-LowVRAM-Alpha1-Windows-x64',
     '-D','CPACK_PACKAGE_INSTALL_DIRECTORY=Alcedo Studio LowVRAM',
     '-D','CPACK_NSIS_DISPLAY_NAME=Alcedo Studio LowVRAM Alpha1',

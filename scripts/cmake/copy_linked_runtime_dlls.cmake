@@ -127,6 +127,7 @@ if(DEFINED ALCEDO_RUNTIME_EXECUTABLE AND EXISTS "${ALCEDO_RUNTIME_EXECUTABLE}")
     endif()
   endforeach()
   set(_alcedo_runtime_search_dirs "${_alcedo_filtered_runtime_search_dirs}")
+  include("${CMAKE_CURRENT_LIST_DIR}/configure_windows_runtime_scanner.cmake")
   file(GET_RUNTIME_DEPENDENCIES
     EXECUTABLES "${ALCEDO_RUNTIME_EXECUTABLE}"
     DIRECTORIES ${_alcedo_runtime_search_dirs}

@@ -1447,6 +1447,28 @@ endif()
 # ONNX Runtime DirectML of AI Denoise (decoders/CMakeLists.txt). The copy fails when the
 # DirectML.dll of the AI Mask sidecar differs from the DirectML.dll of the package.
 if(COMMAND alcedo_copy_onnxruntime_directml_runtime AND TARGET alcedo_main)
+    # Both executable targets share ALCEDO_BINARY_ROOT. Prepare the verified NuGet
+    # DLLs before either executable's post-link scanner can inspect them.
+    string(JOIN "|" _alcedo_prepare_ort_dlls ${ALCEDO_ONNXRUNTIME_DIRECTML_RUNTIME_DLLS})
+    set(_alcedo_prepare_sidecar_directml "")
+    if(ALCEDO_BUILD_SEMANTIC_SIDECAR)
+        set(_alcedo_prepare_sidecar_directml "${ALCEDO_MIND_TARGET_DIR}/DirectML.dll")
+    endif()
+    add_custom_target(alcedo_prepare_directml_runtime
+        COMMAND ${CMAKE_COMMAND}
+            "-DALCEDO_ORT_DLLS=${_alcedo_prepare_ort_dlls}"
+            "-DALCEDO_ORT_DEST_DIR=${ALCEDO_BINARY_ROOT}"
+            "-DALCEDO_SIDECAR_DIRECTML=${_alcedo_prepare_sidecar_directml}"
+            -P "${ALCEDO_ONNXRUNTIME_DIRECTML_COPY_SCRIPT}"
+        COMMENT "Prepare and verify canonical DirectML runtime before dependency scanning"
+        VERBATIM)
+    if(TARGET alcedo_mind_sidecar_runtime_copy)
+        add_dependencies(alcedo_prepare_directml_runtime alcedo_mind_sidecar_runtime_copy)
+    endif()
+    add_dependencies(alcedo_main alcedo_prepare_directml_runtime)
+    if(TARGET alcedo_studio_test_host)
+        add_dependencies(alcedo_studio_test_host alcedo_prepare_directml_runtime)
+    endif()
     alcedo_copy_onnxruntime_directml_runtime(alcedo_main)
 endif()
 

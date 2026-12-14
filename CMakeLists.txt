@@ -1288,7 +1288,8 @@ if(WIN32 AND TARGET ${ALCEDO_MAIN_BIN})
     endif()
 
     install(CODE
-        "message(STATUS \"[alcedo] Installing runtime DLL dependencies...\")
+        "include(\"${CMAKE_SOURCE_DIR}/scripts/cmake/configure_windows_runtime_scanner.cmake\")
+          message(STATUS \"[alcedo] Installing runtime DLL dependencies...\")
          set(_bindir \"\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}\")
          file(MAKE_DIRECTORY \"\${_bindir}\")
          set(_search_dirs
