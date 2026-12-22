@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include <array>
+#include <algorithm>
 #include <cmath>
 #include <stdexcept>
 #include <string>
@@ -29,7 +30,7 @@ inline std::string engine_params(const Params& p) {
       << "\",\"exposure_compensation_ev\":" << p.film_ev
       << ",\"print_exposure\":" << std::exp2(p.print_ev)
       << ",\"input_color_space\":\"ProPhoto RGB\",\"input_cctf_decoding\":false"
-      << ",\"output_color_space\":\"ProPhoto RGB\",\"output_cctf_encoding\":false"
+      << ",\"output_color_space\":\"sRGB\",\"output_cctf_encoding\":false"
       << ",\"auto_exposure\":false,\"grain_active\":false,\"halation_active\":false,\"glare_active\":false}";
     return s.str();
 }
@@ -43,5 +44,14 @@ inline std::array<float,3> input_rgb(std::array<float,3> cc) {
     return {float(.85616332*r+.02941213*g+.11453180*b),
             float(.05326669*r+.93161502*g+.01507491*b),
             float(-.00732571*r+.01211375*g+.99508424*b)};
+}
+// Engine output is requested in linear sRGB (Rec.709 primaries).
+enum class OutputCurve { Srgb, Gamma22 };
+inline float encode_display(float x, OutputCurve curve) {
+    if (!std::isfinite(x)) throw std::invalid_argument("nonfinite display sample");
+    x = std::clamp(x, 0.0f, 1.0f);
+    if (curve == OutputCurve::Gamma22) return std::pow(x, 1.0f/2.2f);
+    if (curve != OutputCurve::Srgb) throw std::invalid_argument("unsupported display curve");
+    return x <= .0031308f ? 12.92f*x : 1.055f*std::pow(x,1.0f/2.4f)-.055f;
 }
 }

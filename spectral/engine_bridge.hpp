@@ -23,6 +23,7 @@ public:
     explicit Engine(const char* resources):engine_(spk_engine_create(resources,nullptr),spk_engine_destroy) {
         if(!engine_) throw error(nullptr);
     }
+    void trim_idle() { spk_trim_pool(engine_.get(), 0); }
     // Caller synchronizes GPU readback before calling; one caller per engine.
     Frame render(std::span<const float> acescc_rgba,uint32_t w,uint32_t h,const Params& p) {
         const uint64_t n=uint64_t(w)*h;
@@ -54,7 +55,7 @@ public:
             for(size_t k=0;k<3;++k) out.rgba[dst+k]=v.rgba16[src+k]/65535.0f;
             out.rgba[dst+3]=acescc_rgba[dst+3];
         }
-        return out; // linear ProPhoto, not yet display encoded
+        return out; // linear Rec.709, not yet display encoded
     }
 };
 }
