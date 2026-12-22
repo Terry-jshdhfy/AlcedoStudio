@@ -11,13 +11,34 @@ s = p.read_text(encoding="utf-8")
 assert s.count("#include <chrono>") == 1
 p.write_text(s.replace("#include <chrono>", "#include <algorithm>\n#include <chrono>"), encoding="utf-8")
 # Declare local size before helpers reference gl_WorkGroupSize.
-count = 0
+expected = {
+    "spk_lens_cctf_encode.comp",
+    "spk_lens_down2.comp",
+    "spk_lens_gauss_1d.comp",
+    "spk_lens_line.comp",
+    "spk_lens_loca_mix.comp",
+    "spk_lens_loca_share.comp",
+    "spk_lens_mix.comp",
+    "spk_lens_pyr_down.comp",
+    "spk_lens_pyr_down0.comp",
+    "spk_lens_pyr_out.comp",
+    "spk_lens_pyr_up.comp",
+    "spk_lens_rows_put.comp",
+    "spk_lens_splat.comp",
+    "spk_lens_tca.comp",
+}
+matched = set()
+edits = []
 for p in sorted((root / "engine/src/shaders/vulkan").glob("*.comp")):
     s = p.read_text(encoding="utf-8")
     old = '#include "spk_lens.glsl"\nlayout(local_size_x = 256) in;'
     if old in s:
         assert s.count(old) == 1
-        p.write_text(s.replace(old, 'layout(local_size_x = 256) in;\n#include "spk_lens.glsl"'), encoding="utf-8")
-        count += 1
-assert count == 13, f"Unexpected lens shader count: {count}"
-print(f"Patched {count} lens shaders and pipeline include")
+        matched.add(p.name)
+        edits.append((p, s.replace(old, 'layout(local_size_x = 256) in;\n#include "spk_lens.glsl"')))
+if matched != expected:
+    raise RuntimeError(f"Lens shader mismatch: missing={sorted(expected - matched)}, unexpected={sorted(matched - expected)}")
+for p, updated in edits:
+    p.write_text(updated, encoding="utf-8")
+    print(f"Patched {p.name}")
+print(f"Patched {len(matched)} lens shaders and pipeline include")
