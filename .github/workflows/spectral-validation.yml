@@ -20,6 +20,8 @@ jobs:
           lfs: true
       - name: Install Vulkan software reference device
         run: sudo apt-get update && sudo apt-get install -y ninja-build libvulkan-dev mesa-vulkan-drivers glslang-tools
+      - name: Apply pinned source compatibility edits
+        run: python spectral/prepare_engine.py upstream-spectral
       - name: Configure isolated engine
         run: cmake -S upstream-spectral -B spectral-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DSPEKTRALAB_REQUIRE_VULKAN=ON -DSPEKTRALAB_BUILD_DESKTOP=OFF -DSPEKTRALAB_BUILD_NATIVE_RAW=OFF -DSPEKTRALAB_BUILD_TEST_DLL=ON
       - name: Compile engine and ABI fixture
@@ -45,6 +47,8 @@ jobs:
         run: |
           vcpkg install vulkan-headers:x64-windows 'glslang[tools]:x64-windows'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Apply pinned source compatibility edits
+        run: python spectral/prepare_engine.py upstream-spectral
       - name: Configure isolated MSVC engine
         shell: pwsh
         run: |
@@ -55,7 +59,7 @@ jobs:
           Write-Host "Using shader compiler: $($glslang.FullName)"
           & $glslang.FullName --version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cmake -S upstream-spectral -B spectral-build -G "Visual Studio 17 2022" -A x64 "-DSPEKTRALAB_VULKAN_HEADERS=$root/include" "-DSPEKTRALAB_GLSLANG=$($glslang.FullName)" -DBUILD_TESTING=ON -DSPEKTRALAB_REQUIRE_VULKAN=ON -DSPEKTRALAB_BUILD_DESKTOP=OFF -DSPEKTRALAB_BUILD_NATIVE_RAW=OFF -DSPEKTRALAB_BUILD_TEST_DLL=ON
+          cmake -S upstream-spectral -B spectral-build -G "Visual Studio 17 2022" -A x64 "-DCMAKE_CXX_FLAGS=/D_USE_MATH_DEFINES" "-DSPEKTRALAB_VULKAN_HEADERS=$root/include" "-DSPEKTRALAB_GLSLANG=$($glslang.FullName)" -DBUILD_TESTING=ON -DSPEKTRALAB_REQUIRE_VULKAN=ON -DSPEKTRALAB_BUILD_DESKTOP=OFF -DSPEKTRALAB_BUILD_NATIVE_RAW=OFF -DSPEKTRALAB_BUILD_TEST_DLL=ON
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Compile engine and ABI fixture
         run: cmake --build spectral-build --config Release --parallel 2 --target spk_render_fixture spk_dump_json
