@@ -43,14 +43,18 @@ jobs:
       - name: Install build dependencies
         shell: pwsh
         run: |
-          vcpkg install vulkan-headers:x64-windows glslang:x64-windows
+          vcpkg install vulkan-headers:x64-windows 'glslang[tools]:x64-windows'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Configure isolated MSVC engine
         shell: pwsh
         run: |
           $root = Join-Path $env:VCPKG_INSTALLATION_ROOT 'installed/x64-windows'
           $glslang = Get-ChildItem "$root/tools" -Recurse -File | Where-Object { $_.Name -in @('glslangValidator.exe','glslang.exe') } | Select-Object -First 1
-          if (-not $glslang) { throw 'glslang compiler missing' }
+          if (-not $glslang) { throw "glslang[tools] compiler missing under $root/tools" }
+          if (-not (Test-Path "$root/include/vulkan/vulkan_core.h")) { throw 'Vulkan headers missing' }
+          Write-Host "Using shader compiler: $($glslang.FullName)"
+          & $glslang.FullName --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake -S upstream-spectral -B spectral-build -G "Visual Studio 17 2022" -A x64 "-DSPEKTRALAB_VULKAN_HEADERS=$root/include" "-DSPEKTRALAB_GLSLANG=$($glslang.FullName)" -DBUILD_TESTING=ON -DSPEKTRALAB_REQUIRE_VULKAN=ON -DSPEKTRALAB_BUILD_DESKTOP=OFF -DSPEKTRALAB_BUILD_NATIVE_RAW=OFF -DSPEKTRALAB_BUILD_TEST_DLL=ON
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Compile engine and ABI fixture
