@@ -1,0 +1,59 @@
+name: Spectral engine validation
+on:
+  push:
+    branches: [low-vram-spectral-v0.3.8]
+    paths: ['.github/workflows/spectral-validation.yml', 'spectral/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  linux-reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: JamesQiu2005/SpektraLab
+          ref: e1da1b17bffc7e6a07354f354154364a0d6b5470
+          path: upstream-spectral
+          lfs: true
+      - name: Install Vulkan software reference device
+        run: sudo apt-get update && sudo apt-get install -y ninja-build libvulkan-dev mesa-vulkan-drivers glslang-tools
+      - name: Configure isolated engine
+        run: cmake -S upstream-spectral -B spectral-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DSPEKTRALAB_REQUIRE_VULKAN=ON -DSPEKTRALAB_BUILD_DESKTOP=OFF -DSPEKTRALAB_BUILD_NATIVE_RAW=OFF -DSPEKTRALAB_BUILD_TEST_DLL=ON
+      - name: Compile engine and ABI fixture
+        run: cmake --build spectral-build --parallel 2 --target spk_render_fixture spk_dump_json
+      - name: Run reference ABI and schema tests
+        run: |
+          export VK_ICD_FILENAMES="$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)"
+          test -f "$VK_ICD_FILENAMES"
+          ctest --test-dir spectral-build --output-on-failure --no-tests=error -R '^(spk_windows_c_abi|spk_core_schema)$'
+  windows-msvc:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: JamesQiu2005/SpektraLab
+          ref: e1da1b17bffc7e6a07354f354154364a0d6b5470
+          path: upstream-spectral
+          lfs: true
+      - name: Install build dependencies
+        shell: pwsh
+        run: |
+          vcpkg install vulkan-headers:x64-windows glslang:x64-windows
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Configure isolated MSVC engine
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:VCPKG_INSTALLATION_ROOT 'installed/x64-windows'
+          $glslang = Get-ChildItem "$root/tools" -Recurse -File | Where-Object { $_.Name -in @('glslangValidator.exe','glslang.exe') } | Select-Object -First 1
+          if (-not $glslang) { throw 'glslang compiler missing' }
+          cmake -S upstream-spectral -B spectral-build -G "Visual Studio 17 2022" -A x64 "-DSPEKTRALAB_VULKAN_HEADERS=$root/include" "-DSPEKTRALAB_GLSLANG=$($glslang.FullName)" -DBUILD_TESTING=ON -DSPEKTRALAB_REQUIRE_VULKAN=ON -DSPEKTRALAB_BUILD_DESKTOP=OFF -DSPEKTRALAB_BUILD_NATIVE_RAW=OFF -DSPEKTRALAB_BUILD_TEST_DLL=ON
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Compile engine and ABI fixture
+        run: cmake --build spectral-build --config Release --parallel 2 --target spk_render_fixture spk_dump_json
+      - name: Run CPU schema test only
+        run: ctest --test-dir spectral-build -C Release --output-on-failure --no-tests=error -R '^spk_core_schema$'
