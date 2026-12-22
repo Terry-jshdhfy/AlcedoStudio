@@ -36,6 +36,25 @@ void ExpectUnchanged(const ColorUtils::TO_OUTPUT_Params& output) {
   EXPECT_EQ(output.aces_params_.table_hues_, nullptr);
 }
 
+TEST(DrtOutputResolver, SpectralModelRoundTripAndNoFallback) {
+  DrtParamsModel model;
+  DrtParameterUpdate update;
+  update.method = DrtMethod::SpektraFilm;
+  update.spectral = SpectralDrtParams{"kodak_gold_200", "kodak_portra_endura", 1.0f, -1.0f};
+  model.ApplyUpdate(update);
+  DrtParamsModel restored;
+  restored.LoadJson(model.ToJson());
+  EXPECT_EQ(restored.Method(), DrtMethod::SpektraFilm);
+  EXPECT_EQ(restored.Params().spectral, *update.spectral);
+  auto output = SentinelOutput();
+  std::string error;
+  EXPECT_FALSE(DrtOutputResolver::Resolve(restored.Params(), nullptr, &output, &error));
+  ExpectUnchanged(output);
+  update.spectral->film_ev = 5.0f;
+  EXPECT_THROW(restored.ApplyUpdate(update), std::invalid_argument);
+  EXPECT_FLOAT_EQ(restored.Params().spectral.film_ev, 1.0f);
+}
+
 TEST(DrtOutputResolver, DrtOutputResolverRejectsUnknownEncodingEotf) {
   DrtPayload payload;
   payload.encoding_eotf = static_cast<DrtEotf>(42);

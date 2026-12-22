@@ -34,6 +34,7 @@ enum class DrtMethod : int {
   /// The Alcedo display transform (aldrt_display_transform_plan.md), the default method. Stored
   /// string `aldrt`, or `open_drt` while the document keeps its stored OpenDRT object.
   Aldrt     = 3,
+  SpektraFilm = 4,
 };
 
 enum class DrtColorSpace : int {
@@ -64,7 +65,16 @@ static_assert(static_cast<int>(DrtEotf::Gamma22) == CE_TF_GAMMA_2_2);
 static_assert(static_cast<int>(DrtEotf::Gamma18) == CE_TF_GAMMA_1_8);
 static_assert(static_cast<int>(DrtEotf::SrgbPiecewise) == CE_TF_SRGB);
 
+struct SpectralDrtParams {
+  std::string film = "kodak_portra_400";
+  std::string paper = "kodak_portra_endura";
+  float film_ev = 0.0f;
+  float print_ev = 0.0f;
+  bool operator==(const SpectralDrtParams&) const = default;
+};
+
 struct DrtPayload {
+  SpectralDrtParams spectral{};
   DrtMethod                     method                 = DrtMethod::Aldrt;
   DrtColorSpace         encoding_space         = DrtColorSpace::Rec709;
   DrtEotf               encoding_eotf          = DrtEotf::Gamma22;
@@ -120,14 +130,16 @@ enum class DrtDirty : std::uint32_t {
   /// The stored OpenDRT object (@ref DrtPayload::stored_open_drt_json). It changes the serialized
   /// document only, not the rendering.
   StoredOpenDrt = 1U << 11,
+  Spectral = 1U << 12,
   All = Method | Encoding | Diffusion | FilmExposure | FilmHalation | FilmFlare | FilmScan |
-        FilmScanner | FilmFormat | Aldrt | StoredOpenDrt,
+        FilmScanner | FilmFormat | Aldrt | StoredOpenDrt | Spectral,
 };
 
 /**
  * @brief Focused DRT/ODT update. Omitted fields retain their current values.
  */
 struct DrtParameterUpdate {
+  std::optional<SpectralDrtParams> spectral;
   std::optional<DrtMethod>             method;
   std::optional<DrtColorSpace>         encoding_space;
   std::optional<DrtEotf>               encoding_eotf;

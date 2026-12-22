@@ -22,6 +22,8 @@ void SetError(std::string* error, std::string message) {
 
 auto ToMethod(DrtMethod method, ColorUtils::ODTMethod* out) -> bool {
   switch (method) {
+    case DrtMethod::SpektraFilm:
+      return false; // Dedicated spectral pass not wired yet; never substitute ALDRT.
     case DrtMethod::Aces20:
       *out = ColorUtils::ODTMethod::ACES_2_0;
       return true;

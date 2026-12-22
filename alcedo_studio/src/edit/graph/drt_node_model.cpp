@@ -24,6 +24,8 @@ namespace {
 
 auto MethodToString(DrtMethod method) -> const char* {
   switch (method) {
+    case DrtMethod::SpektraFilm:
+      return "spektrafilm";
     case DrtMethod::Aces20:
       return "aces_2_0";
     case DrtMethod::FilmPrint:
@@ -37,6 +39,7 @@ auto MethodToString(DrtMethod method) -> const char* {
 /// `open_drt` (a document made before ALDRT), `aldrt`, and an unknown string read as ALDRT (ALDRT
 /// plan, section 2.3, rule 1).
 auto MethodFromString(std::string_view text) -> DrtMethod {
+  if (text == "spektrafilm") return DrtMethod::SpektraFilm;
   if (text == "aces_2_0") {
     return DrtMethod::Aces20;
   }
@@ -369,6 +372,30 @@ auto FilmPrintToJson(const FilmPrintParams& params) -> nlohmann::json {
   return json;
 }
 
+void ValidateSpectral(const SpectralDrtParams& p) {
+  const auto valid_id = [](const std::string& id) {
+    return !id.empty() && id.size() <= 128 &&
+           id.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_") == std::string::npos;
+  };
+  if (!valid_id(p.film) || !valid_id(p.paper) || !std::isfinite(p.film_ev) ||
+      !std::isfinite(p.print_ev) || std::abs(p.film_ev) > 4 || std::abs(p.print_ev) > 4)
+    throw std::invalid_argument("invalid spektrafilm parameters");
+}
+
+auto ReadSpectral(const nlohmann::json& json) -> SpectralDrtParams {
+  SpectralDrtParams p;
+  if (json.contains("spektrafilm")) {
+    const auto& v = json.at("spektrafilm");
+    if (!v.is_object()) throw std::runtime_error("spektrafilm must be an object");
+    p.film = v.value("film", p.film);
+    p.paper = v.value("paper", p.paper);
+    p.film_ev = v.value("film_ev", p.film_ev);
+    p.print_ev = v.value("print_ev", p.print_ev);
+  }
+  ValidateSpectral(p);
+  return p;
+}
+
 }  // namespace
 
 auto DrtParamsModel::IsDefault() const -> bool {
@@ -455,8 +482,13 @@ void DrtParamsModel::ApplyDiffusionStrength(float strength) {
 
 void DrtParamsModel::ApplyUpdate(DrtParameterUpdate update) {
   RequireValidFilmPrintUpdate(update);
+  if (update.spectral) ValidateSpectral(*update.spectral);
   MutateWithDirtyFields([update = std::move(update)](DrtPayload& payload) mutable {
     DirtyFieldMask changed;
+    if (update.spectral && payload.spectral != *update.spectral) {
+      payload.spectral = std::move(*update.spectral);
+      changed |= DirtyFieldMask{DrtDirty::Spectral};
+    }
     if (update.method.has_value() && payload.method != *update.method) {
       payload.method = *update.method;
       changed |= DirtyFieldMask{DrtDirty::Method};
@@ -573,6 +605,10 @@ auto DrtParamsModel::OutputTransformJson() const -> nlohmann::json {
   if (payload.stored_open_drt_json.has_value()) {
     json["open_drt"] = *payload.stored_open_drt_json;
   }
+  if (payload.method == DrtMethod::SpektraFilm || payload.spectral != SpectralDrtParams{}) {
+    json["spektrafilm"] = {{"film", payload.spectral.film}, {"paper", payload.spectral.paper},
+                          {"film_ev", payload.spectral.film_ev}, {"print_ev", payload.spectral.print_ev}};
+  }
   if (payload.method == DrtMethod::FilmPrint) {
     json["film_print"] = FilmPrintToJson(payload.film_print);
   }
@@ -583,6 +619,7 @@ void DrtParamsModel::LoadJson(const nlohmann::json& json) {
   // Read the validated groups first: a rejected document changes no field.
   const auto diffusion_strength = ReadDiffusionStrength(json);
   auto       film_print         = ReadFilmPrint(json);
+  auto spectral = ReadSpectral(json);
   const auto film_format        = ReadFilmFormat(json);
   const auto peak_luminance     = ReadPeakLuminance(json, PeakLuminance());
   const auto aldrt              = ReadAldrtParams(json);
@@ -602,12 +639,14 @@ void DrtParamsModel::LoadJson(const nlohmann::json& json) {
     payload.stored_open_drt_json = std::move(stored_open_drt_json);
     payload.diffusion_strength   = diffusion_strength;
     payload.film_print           = std::move(film_print);
+    payload.spectral = std::move(spectral);
     payload.film_format          = film_format;
     payload.aldrt                = aldrt;
   });
 }
 
 void DrtParamsModel::ReplaceParams(DrtPayload payload) {
+  ValidateSpectral(payload.spectral);
   Mutate(DrtDirty::All,
          [payload = std::move(payload)](DrtPayload& dest) mutable { dest = std::move(payload); });
 }
