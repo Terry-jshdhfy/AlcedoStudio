@@ -74,7 +74,6 @@ struct SpectralDrtParams {
 };
 
 struct DrtPayload {
-  SpectralDrtParams spectral{};
   DrtMethod                     method                 = DrtMethod::Aldrt;
   DrtColorSpace         encoding_space         = DrtColorSpace::Rec709;
   DrtEotf               encoding_eotf          = DrtEotf::Gamma22;
@@ -103,6 +102,7 @@ struct DrtPayload {
    * Lifetime: until the next `odt` write. An ALDRT value write does not change it.
    */
   std::optional<nlohmann::json> stored_open_drt_json;
+  SpectralDrtParams spectral{};
 };
 
 enum class DrtDirty : std::uint32_t {
@@ -139,7 +139,6 @@ enum class DrtDirty : std::uint32_t {
  * @brief Focused DRT/ODT update. Omitted fields retain their current values.
  */
 struct DrtParameterUpdate {
-  std::optional<SpectralDrtParams> spectral;
   std::optional<DrtMethod>             method;
   std::optional<DrtColorSpace>         encoding_space;
   std::optional<DrtEotf>               encoding_eotf;
@@ -173,6 +172,7 @@ struct DrtParameterUpdate {
    * `open_drt`, so it removes the stored object, and Undo restores it from the history value.
    */
   std::optional<std::optional<nlohmann::json>> stored_open_drt_json;
+  std::optional<SpectralDrtParams> spectral;
 };
 
 /// The film format write of the editor field `film_format` (@ref DrtParamsModel::ApplyFilmFormat).

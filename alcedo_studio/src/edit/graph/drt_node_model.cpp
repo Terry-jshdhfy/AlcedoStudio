@@ -403,7 +403,7 @@ auto DrtParamsModel::IsDefault() const -> bool {
     return payload.method == DrtMethod::Aldrt && payload.encoding_space == DrtColorSpace::Rec709 &&
            payload.encoding_eotf == DrtEotf::Gamma22 && payload.peak_luminance == 100.0f &&
            payload.diffusion_strength == kDiffusionStrengthMin &&
-           payload.film_format == FilmFormat::Film35mm && payload.aldrt == AldrtParams{};
+           payload.film_format == FilmFormat::Film35mm && payload.aldrt == AldrtParams{} && payload.spectral == SpectralDrtParams{};
   });
 }
 

@@ -2,7 +2,7 @@ name: Spectral engine validation
 on:
   push:
     branches: [low-vram-spectral-v0.3.8]
-    paths: ['.github/workflows/spectral-validation.yml', 'spectral/**']
+    paths: ['.github/workflows/spectral-validation.yml', 'spectral/**', 'alcedo_studio/src/**', 'alcedo_studio/tests/**']
   workflow_dispatch:
 permissions:
   contents: read
@@ -22,10 +22,12 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y ninja-build libvulkan-dev mesa-vulkan-drivers glslang-tools
       - name: Apply pinned source compatibility edits
         run: python spectral/prepare_engine.py upstream-spectral
+      - name: Add isolated bridge probe target
+        run: python -c "from pathlib import Path; p=Path('upstream-spectral/engine/CMakeLists.txt'); p.write_text(p.read_text()+Path('spectral/bridge_probe.cmake').read_text())"
       - name: Configure isolated engine
         run: cmake -S upstream-spectral -B spectral-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DSPEKTRALAB_REQUIRE_VULKAN=ON -DSPEKTRALAB_BUILD_DESKTOP=OFF -DSPEKTRALAB_BUILD_NATIVE_RAW=OFF -DSPEKTRALAB_BUILD_TEST_DLL=ON
       - name: Compile engine and ABI fixture
-        run: cmake --build spectral-build --parallel 2 --target spk_render_fixture spk_dump_json
+        run: cmake --build spectral-build --parallel 2 --target spk_render_fixture spk_dump_json alcedo_spectral_bridge_probe
       - name: Build and exercise Alpha 0.2 color and parameter adapter
         run: |
           mkdir -p spectral-build/adapter-probe
@@ -37,7 +39,7 @@ jobs:
         run: |
           export VK_ICD_FILENAMES="$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)"
           test -f "$VK_ICD_FILENAMES"
-          ctest --test-dir spectral-build --output-on-failure --no-tests=error -R '^(spk_windows_c_abi|spk_core_schema)$'
+          ctest --test-dir spectral-build --output-on-failure --no-tests=error -R '^(spk_windows_c_abi|spk_core_schema|alcedo_spectral_bridge_probe)$'
   windows-msvc:
     runs-on: windows-2022
     timeout-minutes: 60
@@ -56,6 +58,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Apply pinned source compatibility edits
         run: python spectral/prepare_engine.py upstream-spectral
+      - name: Add isolated bridge probe target
+        run: python -c "from pathlib import Path; p=Path('upstream-spectral/engine/CMakeLists.txt'); p.write_text(p.read_text()+Path('spectral/bridge_probe.cmake').read_text())"
       - name: Configure isolated MSVC engine
         shell: pwsh
         run: |
@@ -69,6 +73,6 @@ jobs:
           cmake -S upstream-spectral -B spectral-build -G "Visual Studio 17 2022" -A x64 "-DCMAKE_CXX_FLAGS=/D_USE_MATH_DEFINES" "-DSPEKTRALAB_VULKAN_HEADERS=$root/include" "-DSPEKTRALAB_GLSLANG=$($glslang.FullName)" -DBUILD_TESTING=ON -DSPEKTRALAB_REQUIRE_VULKAN=ON -DSPEKTRALAB_BUILD_DESKTOP=OFF -DSPEKTRALAB_BUILD_NATIVE_RAW=OFF -DSPEKTRALAB_BUILD_TEST_DLL=ON
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Compile engine and ABI fixture
-        run: cmake --build spectral-build --config Release --parallel 2 --target spk_render_fixture spk_dump_json
+        run: cmake --build spectral-build --config Release --parallel 2 --target spk_render_fixture spk_dump_json alcedo_spectral_bridge_probe
       - name: Run CPU schema test only
         run: ctest --test-dir spectral-build -C Release --output-on-failure --no-tests=error -R '^spk_core_schema$'
