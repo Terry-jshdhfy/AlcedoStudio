@@ -299,6 +299,22 @@ if(ALCEDO_VULKAN_ENABLED)
     )
 endif()
 
+option(ALCEDO_ENABLE_SPECTRAL_DRT "Enable experimental separately supplied SpektraLab engine" OFF)
+if(ALCEDO_ENABLE_SPECTRAL_DRT)
+    if(NOT TARGET EditRuntimeVulkanPasses)
+        message(FATAL_ERROR "Spectral DRT requires Vulkan")
+    endif()
+    set(ALCEDO_SPECTRAL_INCLUDE_DIR "" CACHE PATH "Directory containing spektralab/spk_engine.h")
+    set(ALCEDO_SPECTRAL_LIBRARY "" CACHE FILEPATH "SpektraLab link library")
+    if(NOT EXISTS "${ALCEDO_SPECTRAL_INCLUDE_DIR}/spektralab/spk_engine.h" OR NOT EXISTS "${ALCEDO_SPECTRAL_LIBRARY}")
+        message(FATAL_ERROR "Supply SpektraLab headers and link library explicitly")
+    endif()
+    target_compile_definitions(EditRuntimeVulkanPasses PRIVATE ALCEDO_ENABLE_SPECTRAL_DRT=1)
+    target_include_directories(EditRuntimeVulkanPasses PRIVATE
+        "${ALCEDO_SPECTRAL_INCLUDE_DIR}" "${CMAKE_SOURCE_DIR}/spectral")
+    target_link_libraries(EditRuntimeVulkanPasses PRIVATE "${ALCEDO_SPECTRAL_LIBRARY}")
+endif()
+
 if(ALCEDO_VULKAN_ENABLED)
     # The Vulkan renderer of PipelineExecutor (#1036, phase VK17).
     target_link_libraries(EditPipeline PRIVATE EditRuntimeVulkanPasses EditInput EditGraph)

@@ -6,6 +6,10 @@
 #include "edit/runtime/vulkan/vulkan_drt_pass.hpp"
 
 #include <array>
+#ifdef ALCEDO_ENABLE_SPECTRAL_DRT
+#include "engine_bridge.hpp"
+#include <cstdlib>
+#endif
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -160,6 +164,55 @@ struct VulkanDrtOps : VulkanNeighborOps {
     RecordVulkanFilmPrint(device, plan, drt, raw_white, scene, display, width, height,
                           grain_strength);
   }
+
+#ifdef ALCEDO_ENABLE_SPECTRAL_DRT
+  static void DispatchSpectral(VulkanRenderDevice& device, const ExecutionPlan& plan,
+                               const DrtNodeModel& drt, const FrameSceneBinding& scene,
+                               const FrameSceneBinding& display, std::uint32_t width,
+                               std::uint32_t height) {
+    using namespace spectral;
+    const auto payload = drt.Params().Params();
+    const auto curve = DrtOutputResolver::ResolveNodeEotf(drt, plan.output_color_override, kErrorPrefix);
+    const auto space = plan.output_color_override
+        ? plan.output_color_override->encoding_space : ColorUtils::ColorSpace::REC709;
+    if (space != ColorUtils::ColorSpace::REC709 ||
+        (!plan.output_color_override && payload.encoding_space != DrtColorSpace::Rec709))
+      Fail("spectral output requires Rec.709");
+    OutputCurve encoding;
+    if (curve == ColorUtils::EOTF::GAMMA_2_2) encoding = OutputCurve::Gamma22;
+    else if (curve == ColorUtils::EOTF::SRGB_PIECEWISE) encoding = OutputCurve::Srgb;
+    else Fail("spectral output requires sRGB or gamma 2.2");
+    const char* resources = std::getenv("ALCEDO_SPECTRAL_RESOURCES");
+    if (!resources || !*resources) Fail("ALCEDO_SPECTRAL_RESOURCES is not set");
+    const auto source = VulkanBindScene(device, scene);
+    const uint64_t count = uint64_t(width)*height;
+    if (!width || !height || count > std::numeric_limits<size_t>::max()/(4*sizeof(float)))
+      Fail("invalid spectral image dimensions");
+    std::vector<float> input(size_t(count)*4);
+    auto& workspace = device.Workspace();
+    auto& backend = workspace.Device();
+    auto& context = device.CommandContext();
+    auto bytes = std::as_writable_bytes(std::span(input));
+    if (scene.IsWorkImage()) {
+      backend.DownloadBufferRange(workspace.SceneWork().Member(scene.member).Storage(), 0, bytes, context);
+    } else {
+      backend.DownloadTexture2D(*source.image, bytes, context);
+    }
+    Frame output;
+    {
+      // Per-render ownership: no retained second Vulkan device between requests.
+      Engine engine(resources);
+      output = engine.render(input, width, height,
+          Params{payload.spectral.film, payload.spectral.paper,
+                 payload.spectral.film_ev, payload.spectral.print_ev});
+    }
+    std::vector<float>().swap(input);
+    for (size_t i=0; i<output.rgba.size(); i+=4)
+      for (size_t k=0; k<3; ++k) output.rgba[i+k]=encode_display(output.rgba[i+k],encoding);
+    auto& lease = workspace.AcquireImageForWrite(display.graph_id, {width,height,TextureFormat::Rgba32f});
+    backend.UploadTexture2D(lease.Texture(), std::as_bytes(std::span(output.rgba)), context);
+  }
+#endif
 
   static void CheckAfterEncode(VulkanRenderDevice&) {}
 };
