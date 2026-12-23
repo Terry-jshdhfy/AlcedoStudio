@@ -6,7 +6,8 @@
 namespace alcedo {
 
 auto DrtPostNeighborhoodRuns(DrtMethod method, const GradeNeighborParams& neighbor) -> bool {
-  if (neighbor.enabled == 0U) {
+  // Alpha 0.2 spectral output has no additional post effects.
+  if (method == DrtMethod::SpektraFilm || neighbor.enabled == 0U) {
     return false;
   }
   if (method != DrtMethod::FilmPrint) {

@@ -78,6 +78,30 @@ class DrtPostExecutor {
     if (drt == nullptr) {
       throw std::runtime_error(std::string{Ops::kErrorPrefix} + ": missing DRT endpoint");
     }
+    // Spectral is a terminal display transform, never a conventional ODT.
+    if (drt->Params().Method() == DrtMethod::SpektraFilm) {
+      if constexpr (requires {
+        Ops::DispatchSpectral(device, plan, *drt, scene,
+                              FrameSceneBinding::DisplayImage(plan.display_output),
+                              Ops::BindingWidth(device, scene), Ops::BindingHeight(device, scene));
+      }) {
+        const auto width = Ops::BindingWidth(device, scene);
+        const auto height = Ops::BindingHeight(device, scene);
+        Ops::AcquireDisplayOutput(device, plan.display_output, width, height);
+        Ops::DispatchSpectral(device, plan, *drt, scene,
+                              FrameSceneBinding::DisplayImage(plan.display_output), width, height);
+        Ops::CheckAfterEncode(device);
+        DrtPostExecutionResult result;
+        result.output = plan.display_output;
+        result.display_post = plan.display_output;
+        result.trace = MakeDrtPostDecisionTrace(MakeDrtPostSchedule(
+            std::span<const GradeNeighborParams>{}, DrtMethod::SpektraFilm));
+        return result;
+      } else {
+        throw std::runtime_error(std::string{Ops::kErrorPrefix} +
+                                 ": spectral display transform is not enabled on this backend");
+      }
+    }
     if constexpr (!Ops::kImplementsAldrt) {
       // The linear AP1 of Negative Scan (the test output ExecutionPlan::film_scan_linear_output)
       // ends before the display transform, so it reads no ALDRT; the scan stages run.
