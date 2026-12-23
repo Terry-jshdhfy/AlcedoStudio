@@ -300,6 +300,7 @@ auto MethodOfOdtJson(const nlohmann::json& odt) -> DrtMethod {
   const auto method = odt.value("method", std::string{});
   if (method == "aces_2_0") return DrtMethod::Aces20;
   if (method == "film_print") return DrtMethod::FilmPrint;
+  if (method == "spektrafilm") return DrtMethod::SpektraFilm;
   return DrtMethod::Aldrt;
 }
 
@@ -309,7 +310,8 @@ auto MethodOfOdtJson(const nlohmann::json& odt) -> DrtMethod {
 auto FollowedProfileCurve(const std::optional<DevelopCameraProfileFile>& reference,
                           DrtMethod method) -> std::shared_ptr<const ProfileToneCurveFit> {
   if (!reference.has_value() || !reference->profile_tone || !reference->IsBound() ||
-      reference->profile->profile_tone_curve == nullptr || method == DrtMethod::FilmPrint) {
+      reference->profile->profile_tone_curve == nullptr || method == DrtMethod::FilmPrint ||
+      method == DrtMethod::SpektraFilm) {
     return nullptr;
   }
   return ProfileToneCurvePoints(reference->profile->profile_tone_curve, method);

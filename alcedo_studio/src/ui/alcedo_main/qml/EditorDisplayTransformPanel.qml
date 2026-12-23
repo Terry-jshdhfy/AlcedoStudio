@@ -217,6 +217,10 @@ Item {
     function buildOdtParams() {
         return parameterCatalog.modelParamsJson("odt", {
             method: root.selectedValue(methodModel, "method"),
+            spectral_film: root.selectedValue(spectralFilmModel, "spectral_film"),
+            spectral_paper: root.selectedValue(spectralPaperModel, "spectral_paper"),
+            spectral_film_ev: spectralFilmEvModel.value,
+            spectral_print_ev: spectralPrintEvModel.value,
             encoding_space: root.selectedValue(encodingSpaceModel, "encoding_space"),
             encoding_eotf: root.selectedValue(encodingEotfModel, "encoding_eotf"),
             peak_luminance: peakLuminanceModel.value,
@@ -247,6 +251,10 @@ Item {
 
     function wireEnabled() {
         const on = root.controlsEnabled
+        spectralFilmModel.enabled = on
+        spectralPaperModel.enabled = on
+        spectralFilmEvModel.enabled = on
+        spectralPrintEvModel.enabled = on
         methodModel.enabled = on
         encodingSpaceModel.enabled = on
         encodingEotfModel.enabled = on
@@ -281,6 +289,10 @@ Item {
     /// Apply declared defaultIndex / defaultValue before any snapshot load so the
     /// panel never boots on construction zeros (enum currentIndex starts at 0).
     function applyDeclaredDefaults() {
+        spectralFilmModel.currentIndex = spectralFilmModel.defaultIndex
+        spectralPaperModel.currentIndex = spectralPaperModel.defaultIndex
+        spectralFilmEvModel.value = 0
+        spectralPrintEvModel.value = 0
         methodModel.currentIndex = methodModel.defaultIndex
         encodingSpaceModel.currentIndex = encodingSpaceModel.defaultIndex
         encodingEotfModel.currentIndex = encodingEotfModel.defaultIndex
@@ -386,6 +398,10 @@ Item {
 
         // Before the film values: it chooses the Scene Light entries.
         root.filmAsShotAvailable = root.snapshotAsShotAvailable(snapshot)
+        setEnumFromSnapshot(spectralFilmModel, odt["spectral_film"])
+        setEnumFromSnapshot(spectralPaperModel, odt["spectral_paper"])
+        setValueFromSnapshot(spectralFilmEvModel, odt["spectral_film_ev"])
+        setValueFromSnapshot(spectralPrintEvModel, odt["spectral_print_ev"])
         setEnumFromSnapshot(methodModel, odt["method"])
         setEnumFromSnapshot(encodingSpaceModel, odt["encoding_space"])
         setEnumFromSnapshot(encodingEotfModel, odt["encoding_eotf"])
@@ -527,6 +543,51 @@ Item {
     }
 
     // ── Models ──────────────────────────────────────────────────────────────
+    EditorAdjustmentEnumModel {
+        id: spectralFilmModel
+        fieldKey: "odt"
+        label: qsTr("Film")
+        entries: root.catalogEntries("spectral_film")
+        defaultIndex: root.defaultIndexOf(entries, "spectral_film")
+        submitter: root.editorSession
+        paramsBuilder: root.buildOdtParams
+    }
+    EditorAdjustmentEnumModel {
+        id: spectralPaperModel
+        fieldKey: "odt"
+        label: qsTr("Print")
+        entries: root.catalogEntries("spectral_paper")
+        defaultIndex: root.defaultIndexOf(entries, "spectral_paper")
+        submitter: root.editorSession
+        paramsBuilder: root.buildOdtParams
+    }
+    EditorAdjustmentValueModel {
+        id: spectralFilmEvModel
+        fieldKey: "odt"
+        label: qsTr("Film Exposure")
+        minimum: -4
+        maximum: 4
+        defaultValue: 0
+        step: 0.1
+        precision: 2
+        suffix: " EV"
+        submitter: root.editorSession
+        paramsBuilder: root.buildOdtParams
+    }
+    EditorAdjustmentValueModel {
+        id: spectralPrintEvModel
+        fieldKey: "odt"
+        label: qsTr("Print Exposure")
+        minimum: -4
+        maximum: 4
+        defaultValue: 0
+        step: 0.1
+        precision: 2
+        suffix: " EV"
+        submitter: root.editorSession
+        paramsBuilder: root.buildOdtParams
+    }
+
     EditorAdjustmentEnumModel {
         id: methodModel
         objectName: "displayMethodModel"
@@ -1047,6 +1108,14 @@ Item {
                     onSelected: function(index, value) { root.selectMethod(index, value) }
                 }
 
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    visible: root.selectedMethodValue === "spektrafilm"
+                    AdjustmentCombo { Layout.fillWidth: true; model: spectralFilmModel }
+                    AdjustmentCombo { Layout.fillWidth: true; model: spectralPaperModel }
+                    AdjustmentSlider { Layout.fillWidth: true; model: spectralFilmEvModel; flickable: displayScroll }
+                    AdjustmentSlider { Layout.fillWidth: true; model: spectralPrintEvModel; flickable: displayScroll }
+                }
                 // Method-specific params (inline under the track).
                 ColumnLayout {
                     Layout.fillWidth: true
@@ -1513,7 +1582,7 @@ Item {
                 objectName: "editorAdjustmentGroupShell_display_color_encoding"
                 Layout.fillWidth: true
                 // A print encodes Rec. 709 SDR only. Negative Scan has the encodings of ALDRT.
-                visible: !root.isFilmPrint || root.isNegativeScan
+                visible: root.selectedMethodValue !== "spektrafilm" && (!root.isFilmPrint || root.isNegativeScan)
                 title: qsTr("Color & Encoding")
                 infoText: root.colorEncodingInfoText
                 infoObjectName: "displayColorEncodingInfoHint"
