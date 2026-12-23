@@ -312,7 +312,24 @@ if(ALCEDO_ENABLE_SPECTRAL_DRT)
     target_compile_definitions(EditRuntimeVulkanPasses PRIVATE ALCEDO_ENABLE_SPECTRAL_DRT=1)
     target_include_directories(EditRuntimeVulkanPasses PRIVATE
         "${ALCEDO_SPECTRAL_INCLUDE_DIR}" "${CMAKE_SOURCE_DIR}/spectral")
-    target_link_libraries(EditRuntimeVulkanPasses PRIVATE "${ALCEDO_SPECTRAL_LIBRARY}")
+    # A raw .lib path does not expose its DLL to TARGET_RUNTIME_DLLS.
+    # Model the SDK as an imported shared target so the existing runtime
+    # deployment and refresh commands can discover the actual binary.
+    if(WIN32)
+        get_filename_component(_spectral_sdk_dir "${ALCEDO_SPECTRAL_LIBRARY}" DIRECTORY)
+        set(ALCEDO_SPECTRAL_RUNTIME "${_spectral_sdk_dir}/spektralab_engine.dll"
+            CACHE FILEPATH "SpektraLab runtime DLL")
+        if(NOT EXISTS "${ALCEDO_SPECTRAL_RUNTIME}")
+            message(FATAL_ERROR "SpektraLab runtime DLL missing: ${ALCEDO_SPECTRAL_RUNTIME}")
+        endif()
+        add_library(AlcedoSpectralEngine SHARED IMPORTED GLOBAL)
+        set_target_properties(AlcedoSpectralEngine PROPERTIES
+            IMPORTED_IMPLIB "${ALCEDO_SPECTRAL_LIBRARY}"
+            IMPORTED_LOCATION "${ALCEDO_SPECTRAL_RUNTIME}")
+        target_link_libraries(EditRuntimeVulkanPasses PRIVATE AlcedoSpectralEngine)
+    else()
+        target_link_libraries(EditRuntimeVulkanPasses PRIVATE "${ALCEDO_SPECTRAL_LIBRARY}")
+    endif()
 endif()
 
 if(ALCEDO_VULKAN_ENABLED)

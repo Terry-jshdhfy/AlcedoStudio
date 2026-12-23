@@ -63,6 +63,11 @@ function(alcedo_copy_linked_runtime_dlls target_name)
       "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/$<$<CONFIG:Debug>:debug/>bin"
     )
   endif()
+  # Explicit SDK directory also covers transitive imports not exposed by
+  # TARGET_RUNTIME_DLLS through static or private link interfaces.
+  if(TARGET AlcedoSpectralEngine)
+    list(APPEND _alcedo_runtime_search_dirs "$<TARGET_FILE_DIR:AlcedoSpectralEngine>")
+  endif()
   if(TARGET Qt6::Core)
     list(APPEND _alcedo_runtime_search_dirs "$<TARGET_FILE_DIR:Qt6::Core>")
   endif()
