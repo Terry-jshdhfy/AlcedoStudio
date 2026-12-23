@@ -523,6 +523,7 @@ constexpr std::array kOdtMethodOptions = {
     EditorParameterOption{"aldrt", "ALDRT"},
     EditorParameterOption{"aces_2_0", "ACES 2.0"},
     EditorParameterOption{"film_print", "Film Print"},
+    EditorParameterOption{"spektrafilm", "SpektraFilm Spectral"},
 };
 
 // The DrtColorSpace values of the display transform Model (ParseDrtColorSpace).
@@ -628,7 +629,18 @@ constexpr auto FilmNumber(const char* key, float minimum, float maximum, double 
                                  decimals};
 }
 
+constexpr std::array kSpectralFilmOptions = {
+    EditorParameterOption{"kodak_portra_400", "Kodak Portra 400"},
+    EditorParameterOption{"kodak_gold_200", "Kodak Gold 200"},
+};
+constexpr std::array kSpectralPaperOptions = {
+    EditorParameterOption{"kodak_portra_endura", "Kodak Portra Endura"},
+};
 constexpr std::array kOdtProperties = {
+    EditorParameterProperty{"spectral_film", PropertyType::Option, kSpectralFilmOptions},
+    EditorParameterProperty{"spectral_paper", PropertyType::Option, kSpectralPaperOptions},
+    FilmNumber("spectral_film_ev", -4.f, 4.f, .1, 2),
+    FilmNumber("spectral_print_ev", -4.f, 4.f, .1, 2),
     EditorParameterProperty{"method", PropertyType::Option, kOdtMethodOptions},
     EditorParameterProperty{"encoding_space", PropertyType::Option, kOdtEncodingSpaceOptions},
     EditorParameterProperty{"encoding_eotf", PropertyType::Option, kOdtEotfOptions},
@@ -683,6 +695,8 @@ auto OdtUiDefault() -> json {
   const FilmPrintParams film_print;
   const auto&           scan = film_print.scan;
   return {{"method", "aldrt"},
+          {"spectral_film", "kodak_portra_400"}, {"spectral_paper", "kodak_portra_endura"},
+          {"spectral_film_ev", 0.0}, {"spectral_print_ev", 0.0},
                            {"encoding_space", "rec709"},
                            {"encoding_eotf", "gamma_2_2"},
                            {"peak_luminance", 100.0},
@@ -742,10 +756,27 @@ auto OdtModelToUi(const json& model_json, std::string* error) -> std::optional<j
   ui["peak_luminance"] = peak;
   // The method of a document made before ALDRT reads as ALDRT, as the Model reads it; its stored
   // OpenDRT object has no control (ALDRT plan, section 2.3).
-  if (ui.at("method") != "aces_2_0" && ui.at("method") != "film_print") {
+  if (ui.at("method") != "aces_2_0" && ui.at("method") != "film_print" && ui.at("method") != "spektrafilm") {
     ui["method"] = "aldrt";
   }
   static const json kEmpty     = json::object();
+  const auto spectral_it = odt.find("spektrafilm");
+  const json& spectral = spectral_it != odt.end() ? *spectral_it : kEmpty;
+  if (!RequireObject(spectral, "odt.spektrafilm", error)) return std::nullopt;
+  for (const char* key : {"film", "paper"}) {
+    const std::string ui_key = std::string("spectral_") + key;
+    std::string value;
+    if (!ReadString(spectral, key, defaults.at(ui_key).get<std::string>(), "odt.spektrafilm", &value, error))
+      return std::nullopt;
+    ui[ui_key] = value;
+  }
+  for (const char* key : {"film_ev", "print_ev"}) {
+    const std::string ui_key = std::string("spectral_") + key;
+    double value = 0;
+    if (!ReadNumber(spectral, key, defaults.at(ui_key).get<double>(), "odt.spektrafilm", &value, error))
+      return std::nullopt;
+    ui[ui_key] = value;
+  }
   const auto        film_it    = odt.find("film_print");
   const json& film_print = film_it != odt.end() ? *film_it : kEmpty;
   if (!RequireObject(film_print, "odt.film_print", error)) {
@@ -805,6 +836,13 @@ auto OdtFilmPrintEotf(const json& ui_value) -> std::string {
 }
 
 auto OdtUiToModel(const json& ui_value) -> json {
+  if (ui_value.at("method") == "spektrafilm") {
+    return {{"odt", {{"method", "spektrafilm"}, {"encoding_space", "rec709"},
+      {"encoding_eotf", ui_value.at("encoding_eotf") == "srgb_piecewise" ? "srgb_piecewise" : "gamma_2_2"},
+      {"peak_luminance", 100.0},
+      {"spektrafilm", {{"film", ui_value.at("spectral_film")}, {"paper", ui_value.at("spectral_paper")},
+        {"film_ev", ui_value.at("spectral_film_ev")}, {"print_ev", ui_value.at("spectral_print_ev")}}}}}};
+  }
   if (ui_value.at("method").get_ref<const std::string&>() == "film_print") {
     json film_print = json::object();
     for (const char* key : kOdtFilmSelectionKeys) {
@@ -868,6 +906,12 @@ auto OdtConstrain(const json& merged_ui, const json& ui_change, const json& curr
       ui_change.at("print_material") == std::string{kFilmNegativeScanId} &&
       !ChangesValue(ui_change, current_ui, "scene_light")) {
     ui["scene_light"] = std::string{kFilmAsShotLightId};
+  }
+  if (ui.at("method") == "spektrafilm") {
+    ui["encoding_space"] = "rec709";
+    ui["peak_luminance"] = 100.0;
+    if (ui["encoding_eotf"] != "srgb_piecewise") ui["encoding_eotf"] = "gamma_2_2";
+    return ui;
   }
   const bool negative_scan = OdtIsNegativeScan(ui);
   if (ui.at("method").get_ref<const std::string&>() == "film_print" && !negative_scan) {
