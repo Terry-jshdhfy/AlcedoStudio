@@ -7,6 +7,8 @@ param(
     [int]$Jobs = 4,
     [string]$OutputDir = "build/low-vram-package",
     [switch]$BuildOnly,
+    [switch]$CompileOnly,
+    [switch]$EnableSpectral,
     [switch]$PackageOnly,
     [switch]$StaticPackageOnly
 )
@@ -45,8 +47,17 @@ $protoc = Get-ChildItem $tools -Filter protoc.exe -Recurse -File | Select-Object
 if (-not $protoc) { throw "protoc.exe not found in vcpkg tools." }
 $env:PROTOC = $protoc.FullName
 $env:Path = "$QtPrefix/bin;$duck;$env:Path"
+$spectralArgs = @('-DALCEDO_ENABLE_SPECTRAL_DRT=OFF')
+if ($EnableSpectral) {
+    if (-not $CompileOnly) { throw 'Spectral builds are compile-only pending distribution review.' }
+    if (-not (Test-Path "$env:ALCEDO_SPECTRAL_INCLUDE_DIR/spektralab/spk_engine.h") -or
+        -not (Test-Path $env:ALCEDO_SPECTRAL_LIBRARY)) { throw 'Missing spectral SDK' }
+    $spectralArgs = @('-DALCEDO_ENABLE_SPECTRAL_DRT=ON',
+        "-DALCEDO_SPECTRAL_INCLUDE_DIR=$env:ALCEDO_SPECTRAL_INCLUDE_DIR",
+        "-DALCEDO_SPECTRAL_LIBRARY=$env:ALCEDO_SPECTRAL_LIBRARY")
+}
 if (-not $PackageOnly) {
-Invoke-Checked $wrapper @('--preset','win_release','-B',$buildDir,
+Invoke-Checked $wrapper (@('--preset','win_release','-B',$buildDir,
     "-DCMAKE_TOOLCHAIN_FILE=$VcpkgRoot/scripts/buildsystems/vcpkg.cmake",
     "-DVCPKG_INSTALLED_DIR=$installed",'-DVCPKG_TARGET_TRIPLET=x64-windows',
     "-DCMAKE_INSTALL_PREFIX=$installDir","-DALCEDO_QT_PREFIX=$QtPrefix",
@@ -57,7 +68,7 @@ Invoke-Checked $wrapper @('--preset','win_release','-B',$buildDir,
     '-DPUERHLAB_USE_SYSTEM_GRPC_PROTOBUF=ON',
     '-DALCEDO_BUILD_SEMANTIC_SIDECAR=ON',
     "-DALCEDO_SLANGC_EXECUTABLE=$env:ALCEDO_SLANGC_EXECUTABLE",
-    '-DALCEDO_BUILD_TESTS=OFF')
+    '-DALCEDO_BUILD_TESTS=OFF') + $spectralArgs)
 $canonicalDirectML = Join-Path $buildDir 'onnxruntime-directml-download/microsoft.ai.directml.1.15.4/bin/x64-win/DirectML.dll'
 if (-not (Test-Path $canonicalDirectML -PathType Leaf)) { throw 'Missing verified NuGet DirectML runtime.' }
 # Use CMake's alternative PE dependency scanner, but first verify it can actually
@@ -90,6 +101,7 @@ Write-Host "Canonical DirectML SHA256: $((Get-FileHash $canonicalDirectML -Algor
 # Do the sidecar build and DirectML identity check before the long C++ build.
 Invoke-Checked $wrapper @('--build',$buildDir,'--target','alcedo_prepare_directml_runtime','--parallel',"$Jobs")
 Invoke-Checked $wrapper @('--build',$buildDir,'--parallel',"$Jobs")
+if ($CompileOnly) { Write-Host 'Full application compile completed'; return }
 if (Test-Path $installDir) { Remove-Item $installDir -Recurse -Force }
 Invoke-Checked $wrapper @('--install',$buildDir,'--component','Unspecified')
 }
