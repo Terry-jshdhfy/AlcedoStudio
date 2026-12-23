@@ -632,9 +632,29 @@ constexpr auto FilmNumber(const char* key, float minimum, float maximum, double 
 constexpr std::array kSpectralFilmOptions = {
     EditorParameterOption{"kodak_portra_400", "Kodak Portra 400"},
     EditorParameterOption{"kodak_gold_200", "Kodak Gold 200"},
+    EditorParameterOption{"fujifilm_c200", "Fujifilm C200"},
+    EditorParameterOption{"fujifilm_pro_400h", "Fujifilm Pro 400H"},
+    EditorParameterOption{"fujifilm_xtra_400", "Fujifilm Xtra 400"},
+    EditorParameterOption{"kodak_ektar_100", "Kodak Ektar 100"},
+    EditorParameterOption{"kodak_portra_160", "Kodak Portra 160"},
+    EditorParameterOption{"kodak_portra_800", "Kodak Portra 800"},
+    EditorParameterOption{"kodak_portra_800_push1", "Kodak Portra 800 +1"},
+    EditorParameterOption{"kodak_portra_800_push2", "Kodak Portra 800 +2"},
+    EditorParameterOption{"kodak_ultramax_400", "Kodak Ultramax 400"},
+    EditorParameterOption{"kodak_vision3_200t", "Kodak Vision3 200T"},
+    EditorParameterOption{"kodak_vision3_250d", "Kodak Vision3 250D"},
+    EditorParameterOption{"kodak_vision3_500t", "Kodak Vision3 500T"},
+    EditorParameterOption{"kodak_vision3_50d", "Kodak Vision3 50D"},
 };
 constexpr std::array kSpectralPaperOptions = {
     EditorParameterOption{"kodak_portra_endura", "Kodak Portra Endura"},
+    EditorParameterOption{"fujifilm_crystal_archive_typeii", "Fujifilm Crystal Archive Type II"},
+    EditorParameterOption{"kodak_2383", "Kodak 2383"},
+    EditorParameterOption{"kodak_2393", "Kodak 2393"},
+    EditorParameterOption{"kodak_ektacolor_edge", "Kodak Ektacolor Edge"},
+    EditorParameterOption{"kodak_endura_premier", "Kodak Endura Premier"},
+    EditorParameterOption{"kodak_supra_endura", "Kodak Supra Endura"},
+    EditorParameterOption{"kodak_ultra_endura", "Kodak Ultra Endura"},
 };
 constexpr std::array kOdtProperties = {
     EditorParameterProperty{"spectral_film", PropertyType::Option, kSpectralFilmOptions},
