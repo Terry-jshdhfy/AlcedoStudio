@@ -42,3 +42,11 @@ for p, updated in edits:
     p.write_text(updated, encoding="utf-8")
     print(f"Patched {p.name}")
 print(f"Patched {len(matched)} lens shaders and pipeline include")
+
+# The pinned engine implements spk_trim_pool but omits it from the MSVC DLL exports.
+p = root / "engine/windows_exports.def"
+s = p.read_text(encoding="utf-8")
+assert s.splitlines().count("    spk_memory_report") == 1
+assert "spk_trim_pool" not in s
+p.write_text(s.replace("    spk_memory_report\n", "    spk_memory_report\n    spk_trim_pool\n"), encoding="utf-8")
+print("Exported spk_trim_pool for Windows DLL consumers")
