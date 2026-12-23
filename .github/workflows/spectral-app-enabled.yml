@@ -1,5 +1,8 @@
 name: Spectral enabled Windows compile
 on:
+  push:
+    branches: [low-vram-spectral-v0.3.8]
+    paths: ['.github/workflows/spectral-app-enabled.yml', 'scripts/package_low_vram_windows.ps1', 'spectral/**', 'alcedo_studio/src/**']
   workflow_dispatch:
 permissions:
   contents: read
