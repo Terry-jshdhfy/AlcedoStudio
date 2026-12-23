@@ -54,8 +54,19 @@ jobs:
       - name: Install build dependencies
         shell: pwsh
         run: |
-          vcpkg install vulkan-headers:x64-windows 'glslang[tools]:x64-windows'
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # vcpkg may classify curl 56 as non-retryable even on hosted runners.
+          $PSNativeCommandUseErrorActionPreference = $false
+          for ($attempt = 1; $attempt -le 4; $attempt++) {
+            Write-Host "Dependency installation attempt $attempt of 4"
+            & vcpkg install vulkan-headers:x64-windows 'glslang[tools]:x64-windows'
+            $code = $LASTEXITCODE
+            if ($code -eq 0) { break }
+            if ($attempt -eq 4) { exit $code }
+            Write-Warning "vcpkg exited with $code; retrying after backoff"
+            Start-Sleep -Seconds (15 * $attempt)
+          }
+          $root = Join-Path $env:VCPKG_INSTALLATION_ROOT 'installed/x64-windows'
+          if (-not (Test-Path "$root/include/vulkan/vulkan_core.h")) { throw 'Vulkan headers missing after installation' }
       - name: Apply pinned source compatibility edits
         run: python spectral/prepare_engine.py upstream-spectral
       - name: Add isolated bridge probe target
